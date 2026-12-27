@@ -13,6 +13,7 @@
 #include <string.h>
 #include "tusb.h"
 #include "pico/unique_id.h"
+#include "cdc-uart.h"
 
 enum string_index {
     RESERVED_IDX = 0,
@@ -44,7 +45,7 @@ tusb_desc_device_t const device_descriptor = {
 
     .idVendor        	= 0x1d50, // https://github.com/openmoko/openmoko-usb-oui#conditions
     .idProduct       	= 0x6170,
-    .bcdDevice       	= 0x0013,
+    .bcdDevice       	= 0x0014,
 
     .iManufacturer      = MANUFACTURER_IDX,
     .iProduct           = PRODUCT_IDX,
@@ -67,6 +68,11 @@ uint8_t const *tud_descriptor_device_cb(void)
         .wMaxPacketSize.size = CFG_DLN2_BULK_ENPOINT_SIZE,          \
         .bInterval = 0,                                             \
     }
+
+// Offsets in TUD_CDC_DESCRIPTOR, which starts with the interface association (8 bytes), the interface (9),
+// and the header (5), call (5), ACM (4) and union (5) descriptors
+#define CDC_ACM_CAPABILITIES        (8 + 9 + 5 + 5 + 3)
+#define CDC_NOTIFICATION_INTERVAL   (8 + 9 + 5 + 5 + 4 + 5 + 6)
 
 typedef struct TU_ATTR_PACKED {
     tusb_desc_configuration_t config;
@@ -119,6 +125,16 @@ static config_descriptor_t config_descriptor = {
 
 uint8_t const * tud_descriptor_configuration_cb(uint8_t index)
 {
+    uint8_t *ports[] = { config_descriptor.cdc1_ifce_desc, config_descriptor.cdc2_ifce_desc };
+
+    for (int i = 0; i < 2; i++) {
+        // Line coding and serial state, and also break, which TinyUSB doesn't announce and Linux requires
+        ports[i][CDC_ACM_CAPABILITIES] = 0x02 | 0x04;
+        // TinyUSB asks the host to read the notifications every 16 ms. Each one can only tell one error of
+        // each kind, so read them every millisecond.
+        ports[i][CDC_NOTIFICATION_INTERVAL] = 1;
+    }
+
     return (uint8_t const *)&config_descriptor;
 }
 
@@ -148,7 +164,7 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     if (index == MANUFACTURER_IDX) {
         str = "Raspberry Pi";
     } else if (index == PRODUCT_IDX) {
-        str = "Pico USB I/O Board";
+        str = CDC_UART_RS485 ? "Pico USB I/O Board RS-485" : "Pico USB I/O Board";
     } else if (index == SERIALNUMBER_IDX) {
         pico_get_unique_board_id_string(serial, sizeof(serial));
         str = serial;

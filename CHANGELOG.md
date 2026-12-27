@@ -1,8 +1,26 @@
 # Changelog
 
+## 0.14
+
+Not released yet, nor tried on a real Pico.
+
+### Added
+
+- **UART:** framing errors, parity errors, overruns and received breaks are reported to Linux, which counts them.
+- **RS-485:** a second firmware, `dln2-rs485.uf2`, controls the direction of a transceiver in each serial port.
+
+### Fixed
+
+- **UART:** a break can be sent. Current versions of Linux refused, because the ports didn't announce it.
+
+### Changed
+
+- **UART:** RX has a pull-up resistor, so a port with nothing connected doesn't receive an endless break.
+- **UART:** a received break is no longer also a zero sent by the board, because Linux adds it.
+
 ## 0.13
 
-Not released yet, nor tried on a real Pico. The first version of this fork; 0.12 is the last one of [the original project](https://github.com/notro/pico-usb-io-board).
+Never released, nor tried on a real Pico. The first version of this fork; 0.12 is the last one of [the original project](https://github.com/notro/pico-usb-io-board).
 
 ### Fixed
 

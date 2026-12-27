@@ -17,8 +17,8 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 |---|---|---|
 | I2C | SDA GP4, SCL GP5 | 100 kHz, 256 bytes at once. It needs external pull-up resistors |
 | SPI | MISO GP16, CS GP17, SCK GP18, MOSI GP19 | One chip, modes 0 to 3, up to 62.5 MHz |
-| UART | TX GP0, RX GP1 | No flow control |
-| UART | TX GP8, RX GP9 | No flow control |
+| UART | TX GP0, RX GP1 | No flow control. It counts reception errors |
+| UART | TX GP8, RX GP9 | The same |
 | ADC | GP26, GP27, GP28 | 10 bits, 0 to 3.3 V |
 | GPIO | Any other from GP0 to GP22, and the LED in GP25 as an output | |
 
@@ -28,6 +28,22 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 # Download
 
 The [releases](https://github.com/GerMP21/pico-usb-io-board/releases) have the compiled firmware, the udev rule and the kernel module. There are none yet. The last run of [Firmware](https://github.com/GerMP21/pico-usb-io-board/actions/workflows/firmware.yml) also has them, for people with a GitHub account.
+
+
+# RS-485
+
+There are two firmwares. ```dln2.uf2``` is the normal one. ```dln2-rs485.uf2``` also turns on the driver of an RS-485 transceiver while it sends, so it works with the cheap ones that have a pin for it.
+
+| Transceiver | First port | Second port |
+|---|---|---|
+| DI | GP0 | GP8 |
+| RO | GP1 | GP9 |
+| DE and /RE, joined | GP2 | GP10 |
+
+- **Use a transceiver of 3.3 V**, such as the MAX3485 or the SP3485. The RO of a 5 V one, such as the MAX485, can destroy the Pico.
+- GP2 and GP10 are outputs from the moment that the Pico starts, so they aren't GPIO in this firmware. **Don't load it in a circuit that uses them for something else.**
+- The driver turns off about 0.05 ms after the last bit, even if the computer is slow.
+- Linux shows this firmware as ```Pico USB I/O Board RS-485```.
 
 
 # Build
@@ -49,7 +65,7 @@ $ cd pico-usb-io-board
 $ ./build.sh
 ```
 
-The first time it also downloads the pico-sdk. The firmware is ```build/dln2.uf2```. The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
+The first time it also downloads the pico-sdk. The firmware is ```build/dln2.uf2```, and ```build/dln2-rs485.uf2``` for [RS-485](#rs-485). The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
 
 It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tried.
 
@@ -57,9 +73,9 @@ It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tri
 # Install
 
 1. Hold the BOOTSEL button of the Pico while connecting it. It appears as a drive called ```RPI-RP2```.
-2. Copy ```dln2.uf2``` to it. The Pico restarts as the I/O board.
+2. Copy ```dln2.uf2``` to it, or the one for RS-485. The Pico restarts as the I/O board.
 
-```lsusb``` shows it as ```1d50:6170```, and ```lsusb -v -d 1d50:6170``` has the version in ```bcdDevice```, which is ```0.13```.
+```lsusb``` shows it as ```1d50:6170```, and ```lsusb -v -d 1d50:6170``` has the version in ```bcdDevice```, which is ```0.14```.
 
 
 # Use from Linux
@@ -85,8 +101,8 @@ $ sudo pacman -S --needed dkms clang llvm lld linux-cachyos-headers
 ```
 Then, in any distribution:
 ```
-$ sudo cp -r linux/pico-spi /usr/src/pico-spi-0.13
-$ sudo dkms install pico-spi/0.13
+$ sudo cp -r linux/pico-spi /usr/src/pico-spi-0.14
+$ sudo dkms install pico-spi/0.14
 ```
 
 **3. Install the rule:**
@@ -108,8 +124,8 @@ Interpres doesn't recognize the board yet. [INTEGRATION.md](INTEGRATION.md) says
 **To remove it:**
 ```
 $ sudo rm /etc/udev/rules.d/60-pico-usb-io-board.rules
-$ sudo dkms remove pico-spi/0.13 --all
-$ sudo rm -r /usr/src/pico-spi-0.13
+$ sudo dkms remove pico-spi/0.14 --all
+$ sudo rm -r /usr/src/pico-spi-0.14
 ```
 
 
@@ -120,14 +136,14 @@ $ sudo rm -r /usr/src/pico-spi-0.13
 
 # Release
 
-1. The version must be the same in ```bcdDevice``` of ```usb_descriptors.c```, in ```linux/pico-spi/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.13``` checks it.
-2. Push a tag. GitHub compiles, tests and publishes it. ```v0.13-rc.1``` makes a preliminary release:
+1. The version must be the same in ```bcdDevice``` of ```usb_descriptors.c```, in ```linux/pico-spi/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.14``` checks it.
+2. Push a tag. GitHub compiles, tests and publishes it. ```v0.14-rc.1``` makes a preliminary release:
 ```
-$ git tag v0.13-rc.1
-$ git push origin v0.13-rc.1
+$ git tag v0.14-rc.1
+$ git push origin v0.14-rc.1
 ```
 
-A final one, such as ```v0.13```, is refused while the changelog says that the version is not released.
+A final one, such as ```v0.14```, is refused while the changelog says that the version is not released.
 
 
 # License

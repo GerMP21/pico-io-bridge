@@ -12,6 +12,7 @@
 
 #include "tusb_option.h"
 #include "device/usbd_pvt.h"
+#include "tusb.h"
 #include "dln2.h"
 
 #define LOG1    //printf
@@ -78,6 +79,15 @@ static bool driver_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result
     return true;
 }
 
+// The CDC driver of TinyUSB sends no notifications, and fails when one ends. The rest is its own.
+static bool cdc_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes)
+{
+    if (ep_addr == USBD_CDC_0_EP_CMD || ep_addr == USBD_CDC_1_EP_CMD)
+        return true;
+
+    return cdcd_xfer_cb(rhport, ep_addr, result, xferred_bytes);
+}
+
 static usbd_class_driver_t const _driver_driver[] =
 {
     {
@@ -89,6 +99,17 @@ static usbd_class_driver_t const _driver_driver[] =
         .open             = driver_open,
         .control_xfer_cb  = driver_control_xfer_cb,
         .xfer_cb          = driver_xfer_cb,
+        .sof              = NULL
+    },
+    {
+  #if CFG_TUSB_DEBUG >= 2
+        .name             = "io-board-cdc",
+  #endif
+        .init             = cdcd_init,
+        .reset            = cdcd_reset,
+        .open             = cdcd_open,
+        .control_xfer_cb  = cdcd_control_xfer_cb,
+        .xfer_cb          = cdc_xfer_cb,
         .sof              = NULL
     },
 };

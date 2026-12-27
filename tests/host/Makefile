@@ -8,10 +8,12 @@ SANITIZE = -fsanitize=address,undefined -fno-sanitize=alignment
 HEADERS = $(wildcard $(ROOT)/*.h) $(shell find sdk tinyusb -name '*.h')
 
 .PHONY: test clean
-test: test_host
+test: test_host test_host_rs485
 	./test_host
+	./test_host_rs485
 
-test_host: test_host.c $(FIRMWARE) $(HEADERS)
+test_host_rs485: CFLAGS += -DCDC_UART_RS485=1
+test_host test_host_rs485: test_host.c $(FIRMWARE) $(HEADERS)
 	$(CC) $(CFLAGS) $(SANITIZE) -Itinyusb -o $@ $(filter-out %dln2-adc.c %dln2-gpio.c,$(filter %.c,$^))
 
 # With the real TinyUSB, from the submodule of the pico-sdk
@@ -21,4 +23,4 @@ emulator: emulator.c $(ROOT)/driver.c $(ROOT)/usb_descriptors.c $(FIRMWARE) $(HE
 		device/usbd_control.c class/cdc/cdc_device.c)
 
 clean:
-	rm -f test_host emulator
+	rm -f test_host test_host_rs485 emulator

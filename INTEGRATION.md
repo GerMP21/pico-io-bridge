@@ -10,7 +10,7 @@ What a program needs to know to offer this board as a bridge. It was written for
 |---|---|
 | USB identifier | `1d50:6170` |
 | Serial number | Unique, from the flash memory of the Pico |
-| `bcdDevice` | `0013`. **Refuse older ones**: see [Versions](#versions) |
+| `bcdDevice` | `0014`. **Refuse older ones**: see [Versions](#versions) |
 
 ## What must be installed
 
@@ -73,7 +73,12 @@ The scale is in a file called `scale`, not `in_voltage_scale`, and it is wrong: 
 ### UART
 
 - The port keeps working when DTR is lowered after opening it. The board has no DTR or RTS pins, nor flow control.
-- **Reception errors and losses are not reported.** Linux shows zero framing, parity and overrun errors, whatever happens. A program must say that they are unavailable, not that there were none.
+- **Reception errors are counted**, and Linux gives them with `TIOCGICOUNT`: framing, parity, overruns and breaks. Each wrong byte counts once.
+  - **An overrun means that at least one byte was lost**, not how many.
+  - The counter can advance some milliseconds after the byte, because at most one error of each kind arrives per millisecond.
+  - Opening a port can count one more message of errors from before, if it was closed while they were arriving. Read the counters after opening it, and wait 10 ms first.
+- A break can be sent and received.
+- **RS-485:** the firmware `dln2-rs485.uf2` controls the direction by itself, with GP2 and GP10, which are not GPIO in it. Its product name in USB ends in `RS-485`. With the normal one, use an adapter that changes direction by itself.
 - Only 5 to 8 data bits, with none, even or odd parity, and 1 or 2 stop bits. Other settings are changed without an error.
 
 ## An entry for Interpres
@@ -102,13 +107,13 @@ This compiles nowhere yet. What that table can't express, and must be decided th
 
 1. `max_write_before_read` is described as "without releasing the bus", which this board can't do. It needs another limit shown to the user.
 2. The notes of `adc.rs` are about the MCP2221. Without a declared reference it will show no volts.
-3. The reception errors of the serial ports must be shown as unavailable.
+3. The direction of RS-485 depends on the firmware, which only the product name tells.
 4. GP16, GP18 and GP19 must not be offered as GPIO.
-5. A `bcdDevice` older than `0013` must be refused.
+5. A `bcdDevice` older than `0014` must be refused.
 6. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
 
 `tests/host/emulator` can replace the board in its `tests/vm`.
 
 ## Versions
 
-**0.13 is the first one that is fit for this.** With 0.12 and older, SPI transfers in both directions, some I2C reads and the serial ports fail. The [changelog](CHANGELOG.md) has the details.
+**0.14 is the first one that is fit for this.** 0.13 was never released, and doesn't report the errors of the serial ports. With 0.12 and older, SPI transfers in both directions, some I2C reads and the serial ports fail. The [changelog](CHANGELOG.md) has the details.

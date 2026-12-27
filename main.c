@@ -41,6 +41,7 @@ int main(void)
                             (1 << 23);  /* OP Controls the on-board SMPS Power Save pin */
     dln2_pin_set_available(~unavail_pins);
 
+    cdc_uart_init();
     dln2_gpio_init();
 //    dln2_i2c_set_devices(i2c_devices);
 

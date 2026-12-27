@@ -26,6 +26,29 @@
 #define UART1_RX_PIN 9
 #endif
 
+// Turns the driver of an RS-485 transceiver on while sending. See README.md.
+#ifndef CDC_UART_RS485
+#define CDC_UART_RS485 0
+#endif
+#ifndef UART0_DE_PIN
+#define UART0_DE_PIN 2
+#endif
+#ifndef UART1_DE_PIN
+#define UART1_DE_PIN 10
+#endif
+#define RS485_POLL_US 50
+#define RS485_ENABLE_US 2
+
+// Number of the USB interface that receives the notifications of a port
+#define CDC_UART_INTERFACE(itf) (1 + 2 * (itf))
+
+// Bits of the data register of the UART: RP2040 datasheet, UARTDR
+#define CDC_UART_FRAMING_ERROR  (1 << 8)
+#define CDC_UART_PARITY_ERROR   (1 << 9)
+#define CDC_UART_BREAK_ERROR    (1 << 10)
+#define CDC_UART_OVERRUN_ERROR  (1 << 11)
+
+void cdc_uart_init(void);
 void cdc_uart_task(void);
 
 #endif

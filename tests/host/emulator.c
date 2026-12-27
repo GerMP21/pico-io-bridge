@@ -7,7 +7,8 @@
  *   I2C    a memory of 256 bytes at address 0x50, with one byte of register
  *   SPI    MISO joined to MOSI
  *   GPIO   GP3 joined to GP2
- *   UART   RX joined to TX, in both ports
+ *   UART   RX joined to TX, in both ports. At some speeds everything arrives wrong: 300 baud with framing
+ *          errors, 600 with parity errors, and 1200 with overruns.
  *   ADC    0.825 V, 1.65 V and 3.3 V in GP26, GP27 and GP28
  */
 #include <arpa/inet.h>
@@ -316,11 +317,24 @@ int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t le
 int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len) { (void)spi; (void)src; return len; }
 
 uart_inst_t fake_uarts[2] = { { 0 }, { 1 } };
-static struct { char data[32]; uint read, written; } fifos[2];
+static struct { uint32_t data[32]; uint read, written, baud; } fifos[2];
 bool uart_is_readable(uart_inst_t *u) { return fifos[u->number].read != fifos[u->number].written; }
 bool uart_is_writable(uart_inst_t *u) { return fifos[u->number].written - fifos[u->number].read < 32; }
-char uart_getc(uart_inst_t *u) { return fifos[u->number].data[fifos[u->number].read++ % 32]; }
-void uart_putc_raw(uart_inst_t *u, char c) { fifos[u->number].data[fifos[u->number].written++ % 32] = c; }
+uint32_t uart_read_data(uart_inst_t *u) { return fifos[u->number].data[fifos[u->number].read++ % 32]; }
+static void uart_arrives(uart_inst_t *u, uint32_t data) { fifos[u->number].data[fifos[u->number].written++ % 32] = data; }
+void uart_putc_raw(uart_inst_t *u, char c)
+{
+    uint baud = fifos[u->number].baud;
+    uart_arrives(u, (uint8_t)c | (baud == 300 ? CDC_UART_FRAMING_ERROR : baud == 600 ? CDC_UART_PARITY_ERROR :
+                                  baud == 1200 ? CDC_UART_OVERRUN_ERROR : 0));
+}
+void uart_set_break(uart_inst_t *u, bool on)
+{
+    if (on)
+        uart_arrives(u, CDC_UART_BREAK_ERROR | CDC_UART_FRAMING_ERROR);
+}
+uint uart_set_baudrate(uart_inst_t *u, uint baud) { return fifos[u->number].baud = baud; }
+bool uart_is_sending(uart_inst_t *u) { (void)u; return false; }
 
 void pico_get_unique_board_id(pico_unique_board_id_t *id) { memcpy(id->id, "\xe6\x61\x00\x00\x00\x00\x00\x01", 8); }
 void pico_get_unique_board_id_string(char *id, uint len) { snprintf(id, len, "E661000000000001"); }
@@ -335,6 +349,7 @@ int main(void)
 
     // The same as main.c
     dln2_pin_set_available(~((1u << 29) | (1 << 24) | (1 << 23)));
+    cdc_uart_init();
     dln2_gpio_init();
     tusb_init();
     dcd_event_bus_reset(0, TUSB_SPEED_FULL, true);

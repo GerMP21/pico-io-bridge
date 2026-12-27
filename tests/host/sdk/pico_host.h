@@ -14,6 +14,8 @@ typedef unsigned int uint;
 #define __unused __attribute__((unused))
 #endif
 
+#define PICO_HOST
+
 #define PICO_UNIQUE_BOARD_ID_SIZE_BYTES 8
 typedef struct { uint8_t id[PICO_UNIQUE_BOARD_ID_SIZE_BYTES]; } pico_unique_board_id_t;
 void pico_get_unique_board_id(pico_unique_board_id_t *id);
@@ -42,6 +44,8 @@ bool gpio_get(uint pin);
 bool gpio_get_out_level(uint pin);
 bool gpio_get_dir(uint pin);
 void gpio_pull_down(uint pin);
+static inline void gpio_pull_up(uint pin) { (void)pin; }
+static inline void busy_wait_us_32(uint32_t us) { (void)us; }
 void gpio_set_function(uint pin, int func);
 enum gpio_function gpio_get_function(uint pin);
 void gpio_set_irq_enabled(uint pin, uint32_t events, bool enabled);
@@ -91,13 +95,15 @@ extern uart_inst_t fake_uarts[2];
 #define uart_get_instance(n) (&fake_uarts[n])
 enum { UART_PARITY_NONE, UART_PARITY_EVEN, UART_PARITY_ODD };
 static inline uint uart_init(uart_inst_t *u, uint baud) { (void)u; return baud; }
-static inline uint uart_set_baudrate(uart_inst_t *u, uint baud) { (void)u; return baud; }
+uint uart_set_baudrate(uart_inst_t *u, uint baud);
 static inline void uart_set_format(uart_inst_t *u, uint d, uint s, int p) { (void)u; (void)d; (void)s; (void)p; }
 static inline void uart_set_hw_flow(uart_inst_t *u, bool cts, bool rts) { (void)u; (void)cts; (void)rts; }
-static inline void uart_set_break(uart_inst_t *u, bool on) { (void)u; (void)on; }
+void uart_set_break(uart_inst_t *u, bool on);
 bool uart_is_readable(uart_inst_t *u);
 bool uart_is_writable(uart_inst_t *u);
-char uart_getc(uart_inst_t *u);
 void uart_putc_raw(uart_inst_t *u, char c);
+/* Instead of the registers */
+uint32_t uart_read_data(uart_inst_t *u);
+bool uart_is_sending(uart_inst_t *u);
 
 #endif

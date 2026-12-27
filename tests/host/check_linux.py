@@ -221,6 +221,53 @@ def check_uart(found):
             assert received == data, f'{name}: {len(received)} of {size} bytes'
 
 
+def check_uart_errors(found):
+    def counters(fd):
+        # struct serial_icounter_struct: cts, dsr, rng, dcd, rx, tx, frame, overrun, parity, brk
+        values = struct.unpack('20i', fcntl.ioctl(fd, 0x545d, bytes(80)))
+        return dict(zip(('frame', 'overrun', 'parity', 'brk'), values[6:10]))
+
+    none = {'frame': 0, 'overrun': 0, 'parity': 0, 'brk': 0}
+    for name in ('uart0', 'uart1'):
+        fd = opened(found[name], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        tty.setraw(fd)
+        for speed, expected in ((termios.B9600, none), ('break', {**none, 'brk': 1}),
+                                (termios.B300, {**none, 'frame': 100}),
+                                (termios.B600, {**none, 'parity': 100}),
+                                (termios.B1200, {**none, 'overrun': 100})):
+            before, data = counters(fd), b'U' * 100
+            if speed == 'break':
+                termios.tcsendbreak(fd, 0)
+                data = b'U'
+            else:
+                modes = termios.tcgetattr(fd)
+                modes[2] |= termios.CLOCAL | termios.CREAD
+                modes[4] = modes[5] = speed
+                termios.tcsetattr(fd, termios.TCSANOW, modes)
+            os.write(fd, data)
+            received, end = b'', time.monotonic() + 5
+            while time.monotonic() < end:
+                try:
+                    received += os.read(fd, 4096)
+                except BlockingIOError:
+                    pass
+                now = counters(fd)
+                result = {kind: now[kind] - before[kind] for kind in now}
+                if result == expected and received.endswith(data):
+                    break
+                time.sleep(0.02)
+            time.sleep(0.1)     # nothing else must arrive
+            now = counters(fd)
+            result = {kind: now[kind] - before[kind] for kind in now}
+            assert result == expected, f'{name}: {result} instead of {expected}'
+            if speed == 'break':
+                print('  a break and a byte are read as', received)
+                assert received in (b'\0U', b'U')
+            else:
+                assert received == data, f'{name}: {received}'
+        opened.close()
+
+
 def main():
     failures = 0
     # The second time, the board is connected again
@@ -232,7 +279,8 @@ def main():
             missing = PATTERNS.keys() - found.keys()
             failures += len(missing)
             for bus, check in (('i2c', check_i2c), ('spi', check_spi), ('gpio', check_gpio),
-                               ('adc', check_adc), ('uart0', check_uart)):
+                               ('adc', check_adc), ('uart0', check_uart),
+                               ('uart1', check_uart_errors)):
                 if bus not in found:
                     print(bus, 'MISSING')
                     continue

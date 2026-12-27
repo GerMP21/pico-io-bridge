@@ -14,9 +14,109 @@
 #include <hardware/uart.h>
 #include <pico/stdlib.h>
 #include <tusb.h>
+#include "device/usbd_pvt.h"
 
 #include "dln2.h"
 #include "cdc-uart.h"
+
+#ifndef PICO_HOST
+#include <hardware/sync.h>
+#include <hardware/timer.h>
+
+// The byte in bits 0 to 7, and what went wrong with it in the CDC_UART_*_ERROR bits
+static inline uint32_t uart_read_data(uart_inst_t *uart)
+{
+    return uart_get_hw(uart)->dr;
+}
+
+// True until the last stop bit has been sent
+static inline bool uart_is_sending(uart_inst_t *uart)
+{
+    return uart_get_hw(uart)->fr & UART_UARTFR_BUSY_BITS;
+}
+#endif
+
+// What a port has received wrong, and hasn't been told to the host yet
+enum { FRAMING, PARITY, BREAK, OVERRUN, NUM_ERRORS };
+
+static const struct {
+    uint32_t uart;      // bit of the data register
+    uint8_t cdc;        // bit of the serial state, in CDC PSTN 1.2 table 31
+} error_bits[NUM_ERRORS] = {
+    [FRAMING] = { CDC_UART_FRAMING_ERROR, 1 << 4 },
+    [PARITY] = { CDC_UART_PARITY_ERROR, 1 << 5 },
+    [BREAK] = { CDC_UART_BREAK_ERROR, 1 << 2 },
+    [OVERRUN] = { CDC_UART_OVERRUN_ERROR, 1 << 6 },
+};
+
+static uint32_t errors[CFG_TUD_CDC][NUM_ERRORS];
+
+struct cdc_serial_state {
+    uint8_t request_type;
+    uint8_t notification;
+    uint16_t value;
+    uint16_t index;
+    uint16_t length;
+    uint16_t state;
+} TU_ATTR_PACKED;
+
+#if CDC_UART_RS485
+// Set while the host sends a break
+static volatile bool breaks[CFG_TUD_CDC];
+static repeating_timer_t rs485_timers[CFG_TUD_CDC];
+static volatile bool rs485_sending[CFG_TUD_CDC];
+
+static uint rs485_pin(uint8_t itf)
+{
+    return !itf ? UART0_DE_PIN : UART1_DE_PIN;
+}
+
+// It runs in an interrupt because the main loop stops during long I2C and SPI transfers, and the answer
+// of the other side can start 1.75 ms after the last byte.
+static bool rs485_timer(repeating_timer_t *timer)
+{
+    uint8_t itf = timer - rs485_timers;
+
+    if (breaks[itf] || uart_is_sending(uart_get_instance(itf)))
+        return true;
+
+    gpio_put(rs485_pin(itf), 0);
+    rs485_sending[itf] = false;
+    return false;
+}
+
+// Returns false if it can't be done now. Interrupts must be disabled until the byte is in the FIFO.
+static bool rs485_send(uint8_t itf)
+{
+    if (rs485_sending[itf])
+        return true;
+
+    // Without the timer the driver would stay on and block the bus
+    if (!add_repeating_timer_us(RS485_POLL_US, rs485_timer, NULL, &rs485_timers[itf]))
+        return false;
+
+    rs485_sending[itf] = true;
+    gpio_put(rs485_pin(itf), 1);
+    // For the driver of the transceiver to turn on
+    busy_wait_us_32(RS485_ENABLE_US);
+    return true;
+}
+
+void cdc_uart_init(void)
+{
+    // The bus is listened to from the beginning, whether the ports are opened or not
+    for (uint8_t itf = 0; itf < CFG_TUD_CDC; itf++) {
+        dln2_pin_request(rs485_pin(itf), DLN2_MODULE_UART);
+        gpio_init(rs485_pin(itf));
+        gpio_put(rs485_pin(itf), 0);
+        gpio_set_dir(rs485_pin(itf), GPIO_OUT);
+    }
+}
+#else
+void cdc_uart_init(void)
+{
+}
+#endif
 
 void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const* p_line_coding)
 {
@@ -77,8 +177,9 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
         if (opened) {
             // Drop what arrived while the port was closed
             while (uart_is_readable(uart))
-                uart_getc(uart);
+                uart_read_data(uart);
             tud_cdc_n_write_clear(itf);
+            memset(errors[itf], 0, sizeof(errors[itf]));
         }
         return;
     }
@@ -97,6 +198,8 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
 
     gpio_set_function(tx_pin, GPIO_FUNC_UART);
     gpio_set_function(rx_pin, GPIO_FUNC_UART);
+    // An idle line is high. Without this, a pin with nothing connected is an endless break.
+    gpio_pull_up(rx_pin);
 
     tud_cdc_n_get_line_coding(itf, &line_coding);
     uart_init(uart, line_coding.bit_rate);
@@ -113,10 +216,21 @@ void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms)
     // Linux handles the duration by first sending 0xffff, wait and then sending 0.
     // drivers/tty/tty_io.c:send_break()
     // drivers/usb/class/cdc-acm.c:acm_tty_break_ctl()
-    if (duration_ms == 0xffff)
+    if (duration_ms == 0xffff) {
+#if CDC_UART_RS485
+        uint32_t ints = save_and_disable_interrupts();
+        breaks[itf] = rs485_send(itf);
+        restore_interrupts(ints);
+        if (!breaks[itf])
+            return;
+#endif
         uart_set_break(uart, true);
-    else if (duration_ms == 0)
+    } else if (duration_ms == 0) {
         uart_set_break(uart, false);
+#if CDC_UART_RS485
+        breaks[itf] = false;
+#endif
+    }
 }
 
 static void uart_write_bytes(uint8_t itf)
@@ -124,8 +238,21 @@ static void uart_write_bytes(uint8_t itf)
     uart_inst_t *uart = uart_get_instance(itf);
     uint8_t chr;
 
-    while (uart_is_writable(uart) && tud_cdc_n_read(itf, &chr, 1))
-        uart_putc_raw(uart, chr);
+    while (uart_is_writable(uart) && tud_cdc_n_available(itf)) {
+#if CDC_UART_RS485
+        uint32_t ints = save_and_disable_interrupts();
+        bool ready = rs485_send(itf);
+        // The timer can't turn the driver off between these two
+        if (ready && tud_cdc_n_read(itf, &chr, 1))
+            uart_putc_raw(uart, chr);
+        restore_interrupts(ints);
+        if (!ready)
+            return;
+#else
+        if (tud_cdc_n_read(itf, &chr, 1))
+            uart_putc_raw(uart, chr);
+#endif
+    }
 }
 
 static void cdc_write_bytes(uint8_t itf)
@@ -139,8 +266,19 @@ static void cdc_write_bytes(uint8_t itf)
     if (room > sizeof(buf))
         room = sizeof(buf);
 
-    while (uart_is_readable(uart) && uart_count < room)
-        buf[uart_count++] = uart_getc(uart);
+    while (uart_is_readable(uart) && uart_count < room) {
+        uint32_t data = uart_read_data(uart);
+
+        // A break is also a zero with a framing error. The host adds the zero itself.
+        if (data & CDC_UART_BREAK_ERROR)
+            data &= ~(CDC_UART_FRAMING_ERROR | CDC_UART_PARITY_ERROR);
+        for (int i = 0; i < NUM_ERRORS; i++) {
+            if (data & error_bits[i].uart)
+                errors[itf][i]++;
+        }
+        if (!(data & CDC_UART_BREAK_ERROR))
+            buf[uart_count++] = data;
+    }
 
     if (!uart_count)
         return;
@@ -154,6 +292,39 @@ static void cdc_write_bytes(uint8_t itf)
         tud_cdc_n_write_flush(itf);
 }
 
+// Tells the host about the errors. Linux adds one to each counter for each message, so a message has at
+// most one error of each kind, and the rest wait for the next ones.
+static void cdc_send_errors(uint8_t itf)
+{
+    static CFG_TUSB_MEM_ALIGN struct cdc_serial_state messages[CFG_TUD_CDC];
+    const uint8_t ep = !itf ? USBD_CDC_0_EP_CMD : USBD_CDC_1_EP_CMD;
+    uint16_t state = 0;
+
+    for (int i = 0; i < NUM_ERRORS; i++) {
+        if (errors[itf][i])
+            state |= error_bits[i].cdc;
+    }
+
+    // It can't be claimed while the previous message hasn't been read
+    if (!state || !usbd_edpt_claim(TUD_OPT_RHPORT, ep))
+        return;
+
+    messages[itf] = (struct cdc_serial_state) {
+        .request_type = 0xa1,
+        .notification = 0x20,   // SERIAL_STATE
+        .index = CDC_UART_INTERFACE(itf),
+        .length = sizeof(state),
+        .state = state,
+    };
+    if (!usbd_edpt_xfer(TUD_OPT_RHPORT, ep, (uint8_t *)&messages[itf], sizeof(messages[itf])))
+        return;
+
+    for (int i = 0; i < NUM_ERRORS; i++) {
+        if (errors[itf][i])
+            errors[itf][i]--;
+    }
+}
+
 void cdc_uart_task(void)
 {
     for (int itf = 0; itf < CFG_TUD_CDC; itf++) {
@@ -161,6 +332,7 @@ void cdc_uart_task(void)
         if (!tud_ready() || !dln2_pin_is_requested(!itf ? UART0_TX_PIN : UART1_TX_PIN, DLN2_MODULE_UART))
             continue;
         cdc_write_bytes(itf);
+        cdc_send_errors(itf);
         uart_write_bytes(itf);
     }
 }

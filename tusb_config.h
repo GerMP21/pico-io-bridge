@@ -24,7 +24,8 @@
 
 #define CFG_TUD_CDC_RX_BUFSIZE 1024
 #define CFG_TUD_CDC_TX_BUFSIZE 1024
-#define USBD_CDC_CMD_MAX_SIZE 8
+// The messages have 10 bytes, so that each one is a single packet
+#define USBD_CDC_CMD_MAX_SIZE 16
 #define USBD_CDC_IN_OUT_MAX_SIZE 64
 
 #define USBD_CDC_0_EP_CMD 0x81
