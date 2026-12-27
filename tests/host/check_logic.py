@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: CC0-1.0
+"""Uses the emulator of the logic analyzer with sigrok-cli. Run it as root, in a virtual machine.
+
+It needs sigrok-cli and the modules vhci-hcd and cdc-acm. See README.md.
+"""
+import glob
+import os
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def capture(port, channels, rate, samples, *options, limit=20):
+    """Returns the samples, with a bit for each channel in the order of its number, or None if nothing came."""
+    command = ['sigrok-cli', '--driver', f'ols:conn={port}', '--channels', ','.join(map(str, channels)),
+               '--config', f'samplerate={rate}', '--samples', str(samples), '-O', 'csv:header=false:label=no', *options]
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=limit)
+    except subprocess.TimeoutExpired:
+        return None
+    lines = [line for line in done.stdout.splitlines() if line and set(line) <= set('01,')]
+    return [sum(int(bit) << i for i, bit in enumerate(line.split(','))) for line in lines] or None
+
+
+def expected(channels, samples):
+    return [sum((n >> channel & 1) << i for i, channel in enumerate(channels)) for n in range(samples)]
+
+
+def main():
+    emulator = subprocess.Popen([os.path.join(HERE, 'logic_emulator')])
+    failures = 0
+
+    def check(name, right):
+        nonlocal failures
+        failures += not right
+        print(' ', name, 'ok' if right else 'FAILED', flush=True)
+
+    try:
+        end = time.monotonic() + 15
+        while not (ports := glob.glob('/sys/bus/usb/devices/*:1.0/tty/ttyACM*')) and time.monotonic() < end:
+            time.sleep(0.2)
+        port = '/dev/' + os.path.basename(ports[0])
+        time.sleep(0.5)
+        for channels, rate, samples in (
+                (range(16), '1m', 100000), (range(8), '100m', 200000), (range(8, 16), '20m', 1000),
+                ([0, 15], '1k', 100), ([3], '100', 40)):
+            channels = list(channels)
+            got = capture(port, channels, rate, samples)
+            check(f'{len(channels)} channels, {rate}, {samples} samples',
+                  got is not None and got == expected(channels, len(got)) and len(got) >= samples)
+        # What can't be done gives nothing, instead of something wrong
+        check('samples were lost', capture(port, [0], '50k', 100, limit=3) is None)
+        check('200 MHz', capture(port, [0], '200m', 100, limit=3) is None)
+        check('a trigger', capture(port, [0], '1m', 100, '--triggers', '0=1', limit=3) is None)
+        # Not channels 0 and 1, because the names in the first line would look like a sample
+        check('works after that', capture(port, [0, 2], '1m', 100) == expected([0, 2], 100))
+    finally:
+        emulator.terminate()
+        emulator.wait()
+    print(f'{failures} failures' if failures else 'all passed')
+    return bool(failures)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

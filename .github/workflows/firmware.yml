@@ -35,8 +35,8 @@ jobs:
       - run: ./build.sh
       - name: Test the protocol
         run: make -C tests/host test
-      - name: Build the emulator
-        run: make -C tests/host emulator
+      - name: Build the emulators
+        run: make -C tests/host all_emulators
       - name: Build the kernel module
         run: make -C linux/pico-spi && make -C linux/pico-spi clean
       - name: Package

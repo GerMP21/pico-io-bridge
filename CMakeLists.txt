@@ -45,3 +45,21 @@ foreach(name dln2 dln2-rs485)
 endforeach()
 
 target_compile_definitions(dln2-rs485 PRIVATE CDC_UART_RS485=1)
+
+# The logic analyzer
+add_executable(pico-logic
+    logic/main.c
+    logic/capture.c
+    logic/sump.c
+    logic/usb_descriptors.c
+)
+target_include_directories(pico-logic PRIVATE ${CMAKE_CURRENT_LIST_DIR}/logic ${CMAKE_CURRENT_LIST_DIR})
+pico_enable_stdio_uart(pico-logic 0)
+target_link_libraries(pico-logic PRIVATE
+    pico_stdlib
+    pico_unique_id
+    tinyusb_device
+    hardware_dma
+    hardware_pio
+)
+pico_add_extra_outputs(pico-logic)

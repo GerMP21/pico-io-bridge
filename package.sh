@@ -10,8 +10,8 @@ TAG="${1:-}"
 fail() { echo "package.sh: $*" >&2; exit 1; }
 
 # 0x0014 is 0.14
-bcd=$(sed -nE 's/.*\.bcdDevice[[:space:]]*= 0x([0-9]{4}),.*/\1/p' usb_descriptors.c)
-[[ $bcd =~ ^[0-9]{4}$ ]] || fail "bcdDevice was not found"
+bcd=$(sed -nE 's/^#define FIRMWARE_VERSION 0x([0-9]{4})$/\1/p' version.h)
+[[ $bcd =~ ^[0-9]{4}$ ]] || fail "the version was not found"
 version="$((10#${bcd:0:2})).${bcd:2:2}"
 
 grep -qx "PACKAGE_VERSION=\"$version\"" linux/pico-spi/dkms.conf || fail "dkms.conf doesn't have version $version"
@@ -31,6 +31,7 @@ rm -rf dist
 mkdir dist
 cp "$BUILD_DIR/dln2.uf2" "dist/$name.uf2"
 cp "$BUILD_DIR/dln2-rs485.uf2" "dist/$name-rs485.uf2"
+cp "$BUILD_DIR/pico-logic.uf2" "dist/$name-logic.uf2"
 cp linux/60-pico-usb-io-board.rules dist/
 tar -czf "dist/pico-spi-$version.tar.gz" --owner=0 --group=0 --transform "s,^linux/pico-spi,pico-spi-$version," \
     linux/pico-spi/{pico-spi.c,Makefile,dkms.conf}

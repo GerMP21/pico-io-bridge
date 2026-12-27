@@ -1,6 +1,12 @@
 # SPDX-License-Identifier: CC0-1.0
 #
-# Gives the Pico USB I/O Board to the drivers of Linux. The serial ports don't need it.
+# Gives the Pico USB I/O Board to the drivers of Linux.
+
+# ModemManager must not look for a modem in the serial ports, because it would send bytes to the circuit
+ACTION!="remove", SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6170", \
+  ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1d50", ATTR{idProduct}=="6170", \
+  ENV{ID_MM_DEVICE_IGNORE}="1"
 
 # The dln2 driver only knows the identifiers of the original DLN-2 adapter. It keeps the ones that it is
 # given until it is unloaded, so they are only written once. Only the vendor specific interface (class ff)

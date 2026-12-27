@@ -18,11 +18,14 @@ Sends to the firmware the messages that the Linux drivers send, and checks the r
 
 ```
 $ ./build.sh    # the first time, because it downloads TinyUSB
-$ make -C tests/host emulator
+$ make -C tests/host all_emulators
 # modprobe vhci-hcd
 # tests/host/check_linux.py
+# tests/host/check_logic.py
 ```
 
 It passed with Linux 7.0 of Ubuntu.
+
+`logic_emulator` and `check_logic.py` do the same with the logic analyzer and `sigrok-cli`. Their pins are a counter, so every sample can be checked.
 
 **What it doesn't prove:** electricity, clocks, timing, interrupts, or the USB hardware of the RP2040. The Python tests in `tests` need a real Pico.

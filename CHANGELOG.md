@@ -7,6 +7,7 @@ Not released yet, nor tried on a real Pico.
 ### Added
 
 - **UART:** framing errors, parity errors, overruns and received breaks are reported to Linux, which counts them.
+- **Logic analyzer:** another firmware, `pico-logic.uf2`, with 16 channels and up to 100 MHz, for `sigrok-cli` and PulseView.
 - **RS-485:** a second firmware, `dln2-rs485.uf2`, controls the direction of a transceiver in each serial port.
 
 ### Fixed
@@ -16,6 +17,7 @@ Not released yet, nor tried on a real Pico.
 
 ### Changed
 
+- **Linux:** the udev rules tell ModemManager to ignore the serial ports, so that it doesn't send bytes to the circuit.
 - **UART:** RX has a pull-up resistor, so a port with nothing connected doesn't receive an endless break.
 - **UART:** a received break is no longer also a zero sent by the board, because Linux adds it.
 

@@ -46,6 +46,29 @@ There are two firmwares. ```dln2.uf2``` is the normal one. ```dln2-rs485.uf2``` 
 - Linux shows this firmware as ```Pico USB I/O Board RS-485```.
 
 
+# Logic analyzer
+
+```pico-logic.uf2``` turns the Pico into a logic analyzer, **instead of** the I/O board. Use another Pico to have both.
+
+| | |
+|---|---|
+| Channels | 16, GP0 to GP15. **3.3 V only** |
+| Rate | 48 Hz to 100 MHz. It is exact if it is 100 MHz divided by an integer |
+| Longest capture | 229,376 samples with channels 0 to 7 or 8 to 15, and 114,688 with both groups |
+| Triggers | None. The capture starts at once |
+
+It works with the ```sigrok-cli``` 0.7.2 and the PulseView that distributions have, with the driver ```ols```. Use the ```ttyACM``` of the Pico:
+```
+$ sigrok-cli -d ols:conn=/dev/ttyACM0 --show
+$ sigrok-cli -d ols:conn=/dev/ttyACM0 -C 0,1 --config samplerate=1m --samples 100000 -o capture.sr
+```
+
+- **The memory of the Pico holds the whole capture**, and it is sent at the end. So it is good for fast signals and short times: at 1 MHz it lasts 0.2 seconds.
+- **If something can't be done, sigrok waits forever**, because the protocol can't say why. That happens with a trigger, a rate above 100 MHz or below 48 Hz, compression, an external clock, or if samples were lost. Stop it with Ctrl+C.
+- The inputs have no pull resistors, so a channel with nothing connected shows noise.
+- The program chooses the nearest rate that is possible. For example, 30 MHz becomes 33.3 MHz.
+
+
 # Build
 
 It needs Git, CMake, Make, Python 3, a C and C++ compiler for the computer and another one for ARM. In Arch Linux:
@@ -65,7 +88,7 @@ $ cd pico-usb-io-board
 $ ./build.sh
 ```
 
-The first time it also downloads the pico-sdk. The firmware is ```build/dln2.uf2```, and ```build/dln2-rs485.uf2``` for [RS-485](#rs-485). The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
+The first time it also downloads the pico-sdk. The firmware is ```build/dln2.uf2```, ```build/dln2-rs485.uf2``` for [RS-485](#rs-485), and ```build/pico-logic.uf2``` is the [logic analyzer](#logic-analyzer). The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
 
 It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tried.
 
@@ -73,7 +96,7 @@ It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tri
 # Install
 
 1. Hold the BOOTSEL button of the Pico while connecting it. It appears as a drive called ```RPI-RP2```.
-2. Copy ```dln2.uf2``` to it, or the one for RS-485. The Pico restarts as the I/O board.
+2. Copy ```dln2.uf2``` to it, or the one for RS-485 or the logic analyzer. The Pico restarts as the I/O board.
 
 ```lsusb``` shows it as ```1d50:6170```, and ```lsusb -v -d 1d50:6170``` has the version in ```bcdDevice```, which is ```0.14```.
 
@@ -84,7 +107,7 @@ The firmware goes in the Pico, and this goes in the computer. Both are done only
 
 | To use | The computer needs |
 |---|---|
-| Serial ports | Nothing |
+| Serial ports | Nothing, but the udev rule stops ModemManager from sending bytes to them |
 | I2C, GPIO and ADC | The udev rule |
 | SPI | The udev rule and the ```pico-spi``` module |
 
@@ -136,7 +159,7 @@ $ sudo rm -r /usr/src/pico-spi-0.14
 
 # Release
 
-1. The version must be the same in ```bcdDevice``` of ```usb_descriptors.c```, in ```linux/pico-spi/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.14``` checks it.
+1. The version must be the same in ```version.h```, in ```linux/pico-spi/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.14``` checks it.
 2. Push a tag. GitHub compiles, tests and publishes it. ```v0.14-rc.1``` makes a preliminary release:
 ```
 $ git tag v0.14-rc.1

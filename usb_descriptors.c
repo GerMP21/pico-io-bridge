@@ -14,6 +14,7 @@
 #include "tusb.h"
 #include "pico/unique_id.h"
 #include "cdc-uart.h"
+#include "version.h"
 
 enum string_index {
     RESERVED_IDX = 0,
@@ -45,7 +46,7 @@ tusb_desc_device_t const device_descriptor = {
 
     .idVendor        	= 0x1d50, // https://github.com/openmoko/openmoko-usb-oui#conditions
     .idProduct       	= 0x6170,
-    .bcdDevice       	= 0x0014,
+    .bcdDevice       	= FIRMWARE_VERSION,
 
     .iManufacturer      = MANUFACTURER_IDX,
     .iProduct           = PRODUCT_IDX,
