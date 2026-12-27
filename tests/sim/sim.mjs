@@ -56,6 +56,8 @@ export class Pico {
     this.room = {};
     this.from = {};
     this.control = null;
+    // What dln2() has received that wasn't the answer
+    this.others = [];
     const { usbCtrl } = this.mcu, { onEndpointRead, onEndpointWrite } = usbCtrl;
     // The simulator delivers the second one of two buffers first
     for (const { out, in: from } of [{ out: DLN2_ENDPOINT, in: DLN2_ENDPOINT }, ...PORTS]) {
@@ -144,12 +146,18 @@ export class Pico {
   // A command of the DLN2 protocol. The response has its result and its data.
   dln2(handle, id, data) {
     const size = 8 + data.length;
-    this.from[DLN2_ENDPOINT] = [];
+    this.others.push(...this.from[DLN2_ENDPOINT].splice(0));
     this.to[DLN2_ENDPOINT] = [size & 255, size >> 8, id & 255, id >> 8, 1, 0, handle, 0, ...data];
     this.#sendTo(DLN2_ENDPOINT);
     const got = () => this.from[DLN2_ENDPOINT], number = (at) => got()[at] | (got()[at + 1] << 8);
-    if (!this.run(400, () => got().length >= 10 && got().length >= number(0))) return { result: 'no answer', data: [] };
-    return { result: number(8), data: got().slice(10, number(0)) };
+    const arrives = () => got().length >= 10 && got().length >= number(0);
+    for (;;) {
+      if (!this.run(400, arrives)) return { result: 'no answer', data: [] };
+      if (number(6) === handle) break;
+      // An event, which has the number 0
+      this.others.push(...got().splice(0, number(0)));
+    }
+    return { result: number(8), data: got().splice(0, number(0)).slice(10) };
   }
 
   send(...bytes) {

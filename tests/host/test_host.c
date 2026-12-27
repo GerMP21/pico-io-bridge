@@ -444,6 +444,7 @@ void pio_uart_set_break(uint8_t p, bool on) { (void)p; (void)on; CHECK(false); }
 void pio_uart_task(uint8_t p) { (void)p; CHECK(false); }
 void sump_open(void) { CHECK(false); }
 void sump_close(void) {}
+void dln2_adc_disconnect(void) {}
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
 void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms);
 

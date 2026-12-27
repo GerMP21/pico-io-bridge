@@ -617,6 +617,85 @@ def check_adc(found):
         assert file.read().strip() == '1024'
 
 
+def check_adc_recording(found):
+    root = f'/sys/bus/iio/devices/{found["adc"]}/'
+    names = {0: 'in_voltage0', 1: 'in_voltage1', 2: 'in_voltage2', 3: 'in_voltage3', 4: 'in_temp'}
+
+    def write(name, text):
+        try:
+            with open(root + name, 'w') as file:
+                file.write(str(text))
+            return 'ok'
+        except OSError as error:
+            return errno.errorcode[error.errno]
+
+    def read(name):
+        with open(root + name) as file:
+            return file.read().strip()
+
+    def record(inputs, hz, during=lambda: None, seconds=0.6):
+        for number, name in names.items():
+            assert write(f'scan_elements/{name}_en', int(number in inputs)) == 'ok'
+        assert write('scan_elements/in_timestamp_en', 1) == 'ok'
+        assert write('sampling_frequency', hz) == 'ok' and read('sampling_frequency') == str(hz)
+        assert write('buffer/length', 65536) == 'ok'
+        before = time.time_ns()
+        result = write('buffer/enable', 1)
+        if result != 'ok':
+            return result
+        fd = os.open('/dev/' + found['adc'], os.O_RDONLY | os.O_NONBLOCK)
+        time.sleep(seconds / 2)
+        during()
+        time.sleep(seconds / 2)
+        size = (len(inputs) * 2 + 7) // 8 * 8 + 8
+        data = bytearray()
+        while True:
+            try:
+                data += os.read(fd, size * 1024)
+            except BlockingIOError:
+                break
+        assert write('buffer/enable', 0) == 'ok'
+        os.close(fd)
+        scans = [struct.unpack_from(f'<{len(inputs)}H', data, at) + struct.unpack_from('<q', data, at + size - 8)
+                 for at in range(0, len(data), size)]
+        assert abs(scans[0][-1] - before) < 1e9
+        return scans
+
+    assert read('scan_elements/in_voltage0_type') == 'le:u12/16>>0'
+    for inputs, hz in (([0], 50000), ([0, 1, 2, 3, 4], 10000), ([1, 4], 1000), ([2], 733)):
+        cycles = round(48e6 / (hz * len(inputs)))
+        scans = record(inputs, hz)
+        print(f'  {len(inputs)} channels, {hz} Hz: {len(scans)} scans')
+        # Nothing is lost, each value is of its channel, and the times are the ones of the board
+        assert abs(len(scans) / (0.6 * hz) - 1) < 0.15, len(scans)
+        for n, scan in enumerate(scans):
+            assert scan[:-1] == tuple(i << 9 | n & 511 for i in inputs), (n, scan)
+            assert abs(scan[-1] - scans[0][-1] - n * cycles * len(inputs) * 1000 / 48) <= 1, (n, scan)
+
+    # While it records nobody can read the ADC in another way, and the rest of the board works
+    def during():
+        assert lengths_that_fail(lambda _: read('in_voltage0_raw'), [1]) == {1: 'EBUSY'}
+        assert lengths_that_fail(lambda pin: gpio_line(opened(found['gpio']), pin, INPUT), [26]) == {26: 'EBUSY'}
+        assert lengths_that_fail(lambda _: i2c(opened(found['i2c']), 0x53, b'\0'), [1]) == {1: 'ENXIO'}
+    scans = record([0], 50000, during)
+    gaps = [(b[-1] - a[-1]) / 20000 for a, b in zip(scans, scans[1:]) if b[-1] - a[-1] > 20001]
+    print('  lost during a long I2C transfer:', gaps)
+    # The board was busy for 100 ms and the ring has 41, so some are missing, and the times say how many
+    assert len(gaps) == 1 and 2000 < gaps[0] < 6000
+    assert all(scan[0] == round((scan[-1] - scans[0][-1]) / 20000) & 511 for scan in scans)
+    assert read('in_voltage0_raw') == '1024'
+
+    # What can't be done
+    assert record([0, 1], 50000) == 'EINVAL' and record([0], 732) == 'EINVAL' and record([], 1000) == 'EINVAL'
+    assert write('sampling_frequency', 0) == 'EINVAL' and write('sampling_frequency', 50001) == 'EINVAL'
+    line = gpio_line(opened(found['gpio']), 27, INPUT)
+    assert record([0, 1], 1000) == 'EBUSY'
+    os.close(line)
+    os.close(gpio_line(opened(found['gpio']), 26, INPUT))
+    # It is recording when the board is disconnected
+    assert write('sampling_frequency', 1000) == 'ok' and write('buffer/enable', 1) == 'ok'
+
+
 def check_uart(found):
     for name in UARTS:
         for size in (5, 64, 5000):
@@ -695,11 +774,12 @@ CHECKS = {
     'i2c': ('i2c', check_i2c), 'second-i2c': ('i2c', check_second_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
     'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'pwm': ('gpio', check_pwm),
     'adc': ('adc', check_adc),
+    'adc-recording': ('adc', check_adc_recording),
     'uart': ('uart0', check_uart), 'uart-errors': ('uart1', check_uart_errors),
 }
 
 
-ONLY_MODULE = ('second-i2c', 'onewire', 'pwm')
+ONLY_MODULE = ('second-i2c', 'onewire', 'pwm', 'adc-recording')
 
 
 def main(chosen):

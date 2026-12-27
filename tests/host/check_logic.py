@@ -70,7 +70,7 @@ def main(chosen):
                       got is not None and got == expected(channels, first + len(got))[first:] and len(got) >= 999)
             check('a trigger that is too fast', capture(port, [0], '25m', 100, '--triggers', '0=1', limit=3) is None)
             # The counter of the emulator ends before that
-            check('a trigger that never comes', capture(port, range(16), '1m', 112000, '--triggers', '14=1',
+            check('a trigger that never comes', capture(port, range(16), '1m', 110000, '--triggers', '14=1',
                                                         '--config', 'captureratio=99', limit=3) is None)
         # Not channels 0 and 1, because the names in the first line would look like a sample
         check('works after that', capture(port, [0, 2], '1m', 100) == expected([0, 2], 100))

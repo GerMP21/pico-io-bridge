@@ -12,7 +12,7 @@
 // The buffer is a ring of blocks while it waits for a trigger. A capture is one block shorter, because the
 // ring can only stop at the end of a block.
 #define CAPTURE_BLOCKS      64
-#define CAPTURE_BLOCK_BYTES 3584
+#define CAPTURE_BLOCK_BYTES 3520
 #define CAPTURE_RING_BYTES  (CAPTURE_BLOCKS * CAPTURE_BLOCK_BYTES)
 #define CAPTURE_BYTES       (CAPTURE_RING_BYTES - CAPTURE_BLOCK_BYTES)
 // The slowest rate is CAPTURE_CLOCK_HZ divided by this

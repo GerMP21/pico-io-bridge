@@ -176,6 +176,8 @@ void dln2_onewire_task(void);
 void dln2_onewire_disconnect(void);
 void dln2_i2c_disconnect(void);
 void dln2_pwm_disconnect(void);
+void dln2_adc_disconnect(void);
+void dln2_adc_task(void);
 bool dln2_handle_pwm(struct dln2_slot *slot);
 bool dln2_handle_onewire(struct dln2_slot *slot);
 bool dln2_handle_gpio(struct dln2_slot *slot);

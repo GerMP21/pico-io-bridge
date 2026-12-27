@@ -26,6 +26,7 @@
 #include "dln2.h"
 #include "cdc-uart.h"
 #include "pio-uart.h"
+#include "adc-stream.h"
 #include "onewire.h"
 #include "pwm-out.h"
 #include "logic/capture.h"
@@ -123,6 +124,32 @@ bool add_repeating_timer_us(int64_t us, repeating_timer_callback_t callback, voi
 }
 bool cancel_repeating_timer(repeating_timer_t *timer) { (void)timer; return true; }
 
+// A recording has the number of the input in the highest 3 bits, and the lowest 9 count
+static uint32_t stream_inputs, stream_cycles;
+static uint64_t stream_start;
+static uint64_t now_us(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000000ull + now.tv_nsec / 1000;
+}
+void adc_stream_start(uint8_t inputs, uint32_t cycles)
+{
+    stream_inputs = inputs;
+    stream_cycles = cycles;
+    stream_start = now_us();
+    fprintf(stderr, "ADC inputs %x, %u cycles\n", inputs, cycles);
+}
+void adc_stream_stop(void) { fprintf(stderr, "ADC stops\n"); }
+uint32_t adc_stream_count(void) { return (now_us() - stream_start) * 48 / stream_cycles; }
+uint16_t adc_stream_sample(uint32_t number)
+{
+    uint32_t count = __builtin_popcount(stream_inputs), inputs = stream_inputs;
+    for (uint32_t i = 0; i < number % count; i++)
+        inputs &= inputs - 1;
+    return __builtin_ctz(inputs) << 9 | (number / count & 511);
+}
+
 static uint8_t memories[2][256], registers[2];
 int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop, uint us)
 {
@@ -147,7 +174,7 @@ int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len,
     return len;
 }
 
-// 0x51 refuses data, and 0x52 holds the bus
+// 0x51 refuses data, 0x52 holds the bus, and 0x53 takes a long time
 uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
 {
     (void)timeout_us;
@@ -155,6 +182,8 @@ uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages,
         return I2C_BUS_NO_DATA;
     if (addr == 0x52)
         return I2C_BUS_TIMEOUT;
+    if (addr == 0x53)
+        usleep(100000);
     if (addr != 0x50)
         return I2C_BUS_NO_ADDRESS;
     for (const uint8_t *msg = messages; msg < messages + size;) {
@@ -407,6 +436,7 @@ int main(void)
             tud_task();
             dln2_gpio_task();
             dln2_onewire_task();
+            dln2_adc_task();
             cdc_uart_task();
             sump_task();
         }
