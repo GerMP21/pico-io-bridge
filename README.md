@@ -18,14 +18,14 @@ $ ./build.sh
 
 The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
 
+# Use from Linux
+
+The serial ports work by themselves. The rest needs a udev rule, and SPI a small module too. [INTEGRATION.md](INTEGRATION.md) has them, with the pins and the limits of each bus.
+
+
 # Test
 
-The protocol code can be tested on the computer, without a Pico:
-```
-$ make -C tests/host
-```
-
-The Python tests in ```tests``` need a Pico connected to a Linux computer.
+[tests/host](tests/host/README.md) tests the firmware without a Pico. The Python tests in ```tests``` need one.
 
 
 # License
