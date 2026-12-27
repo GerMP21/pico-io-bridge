@@ -33,7 +33,7 @@ cp "$BUILD_DIR/dln2.uf2" "dist/$name.uf2"
 cp "$BUILD_DIR/dln2-rs485.uf2" "dist/$name-rs485.uf2"
 cp linux/60-pico-usb-io-board.rules dist/
 tar -czf "dist/pico-io-$version.tar.gz" --owner=0 --group=0 --transform "s,^linux/pico-io,pico-io-$version," \
-    linux/pico-io/{{core,i2c,adc,gpio,onewire,spi}.c,pico-io.h,Makefile,dkms.conf}
+    linux/pico-io/{{core,i2c,adc,gpio,onewire,pwm,spi}.c,pico-io.h,Makefile,dkms.conf}
 (cd dist && sha256sum -- * > SHA256SUMS)
 echo "$notes" > dist-notes.md
 ls -l dist

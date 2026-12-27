@@ -364,7 +364,8 @@ bool dln2_handle_gpio(struct dln2_slot *slot)
     case PICO_GPIO_SET_ALL:
         return dln2_gpio_set_all(slot);
     default:
-        return dln2_handle_onewire(slot);
+        // The rest are 0x50 to 0x5f, and 0x60 to 0x6f
+        return (hdr->id & 0xf0) == 0x60 ? dln2_handle_pwm(slot) : dln2_handle_onewire(slot);
     }
 }
 

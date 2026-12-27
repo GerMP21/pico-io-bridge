@@ -397,6 +397,9 @@ static int pico_gpio_probe(struct platform_device *pdev)
 	ret = devm_add_action_or_reset(&pdev->dev, pico_gpio_stop, pico);
 	if (ret)
 		return ret;
+	ret = pico_pwm_create(pdev);
+	if (ret)
+		return ret;
 	pico->onewire = pico_onewire_create(pdev);
 	return PTR_ERR_OR_ZERO(pico->onewire);
 }

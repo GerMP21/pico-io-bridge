@@ -25,6 +25,7 @@
 #define DLN2_MODULE_ADC         0x06
 #define DLN2_MODULE_UART        0x0e
 #define DLN2_MODULE_ONEWIRE     0x0f
+#define DLN2_MODULE_PWM         0x10
 
 enum dln2_handle {
     DLN2_HANDLE_EVENT = 0,
@@ -174,6 +175,8 @@ void dln2_onewire_task(void);
 // The computer connects again, and nothing of before is valid
 void dln2_onewire_disconnect(void);
 void dln2_i2c_disconnect(void);
+void dln2_pwm_disconnect(void);
+bool dln2_handle_pwm(struct dln2_slot *slot);
 bool dln2_handle_onewire(struct dln2_slot *slot);
 bool dln2_handle_gpio(struct dln2_slot *slot);
 bool dln2_handle_i2c(struct dln2_slot *slot);

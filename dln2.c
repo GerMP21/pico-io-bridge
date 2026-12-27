@@ -150,6 +150,7 @@ bool dln2_init(uint8_t rhport, uint8_t ep_out, uint8_t ep_in)
 
     dln2_onewire_disconnect();
     dln2_i2c_disconnect();
+    dln2_pwm_disconnect();
     dln2_slots_init();
     dln2_queue_slot_out();
 

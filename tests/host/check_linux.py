@@ -489,6 +489,49 @@ def check_onewire(found):
     assert write(master + 'w1_master_search', '-1') == 'ok' and wait(lambda: devices() == numbers)
 
 
+def check_pwm(found):
+    root = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-gpio*/pwm/pwmchip*/')[0]
+    print('  the chip is', root)
+
+    def write(name, text):
+        try:
+            with open(root + name, 'w') as file:
+                file.write(str(text))
+            return 'ok'
+        except OSError as error:
+            return errno.errorcode[error.errno]
+
+    def said():
+        with open(LOG) as file:
+            return [line[4:].strip() for line in file if line.startswith('PWM')]
+
+    with open(root + 'npwm') as file:
+        assert file.read() == '3\n'
+    chip = opened(found['gpio'])
+    line = gpio_line(chip, 2, INPUT)
+    assert write('export', 0) == 'EBUSY'
+    os.close(line)
+    assert write('export', 0) == 'ok' and write('export', 1) == 'ok' and write('export', 2) == 'ok'
+    assert lengths_that_fail(lambda pin: gpio_line(chip, pin, INPUT), (2, 3, 10)) == dict.fromkeys((2, 3, 10), 'EBUSY')
+    # The first signal is of a servo
+    assert write('pwm0/period', 20000000) == 'ok' and write('pwm0/duty_cycle', 1500000) == 'ok' and said() == []
+    assert write('pwm0/enable', 1) == 'ok' and said() == ['GP2 1499780 ns of 19999960'], said()
+    assert write('pwm0/duty_cycle', 0) == 'ok' and said()[-1] == 'GP2 0 ns of 19999960'
+    # GP3 has the same counter, and GP10 its own
+    assert write('pwm1/period', 1000) == 'ok' and write('pwm1/enable', 1) == 'EBUSY'
+    assert write('pwm1/period', 20000000) == 'ok' and write('pwm1/enable', 1) == 'ok'
+    assert write('pwm0/period', 1000) == 'EBUSY'
+    assert write('pwm2/period', 1000) == 'ok' and write('pwm2/polarity', 'inversed') == 'ok'
+    assert write('pwm2/duty_cycle', 1000) == 'ok' and write('pwm2/enable', 1) == 'ok'
+    assert said()[-1] == 'GP10 1000 ns of 1000 inverted'
+    assert write('pwm2/enable', 0) == 'ok' and said()[-1] == 'GP10 stays high'
+    assert write('pwm2/period', 19) == 'EINVAL' or write('pwm2/enable', 1) == 'EINVAL'
+    assert write('pwm0/enable', 0) == 'ok' and said()[-1] == 'GP2 stays low'
+    assert write('unexport', 0) == 'ok' and said()[-1] == 'GP2 free'
+    os.close(gpio_line(chip, 2, INPUT))
+    # GP3 has a signal when the board is disconnected
+
+
 def check_gpio(found):
     chip = opened(found['gpio'])
 
@@ -650,12 +693,13 @@ def check_uart_errors(found):
 
 CHECKS = {
     'i2c': ('i2c', check_i2c), 'second-i2c': ('i2c', check_second_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
-    'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'adc': ('adc', check_adc),
+    'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'pwm': ('gpio', check_pwm),
+    'adc': ('adc', check_adc),
     'uart': ('uart0', check_uart), 'uart-errors': ('uart1', check_uart_errors),
 }
 
 
-ONLY_MODULE = ('second-i2c', 'onewire')
+ONLY_MODULE = ('second-i2c', 'onewire', 'pwm')
 
 
 def main(chosen):

@@ -12,6 +12,7 @@
 #include "cdc-uart.h"
 #include "pio-uart.h"
 #include "onewire.h"
+#include "pwm-out.h"
 #include "logic/trigger.h"
 
 #define CMD(module, id) (((module) << 8) | (id))
@@ -115,6 +116,10 @@ void gpio_set_pulls(uint pin, bool up, bool down) { (void)pin; (void)up; (void)d
 /* 1-Wire: each bit comes back, and tests/sim has the devices */
 static int onewire_bits[8], onewire_count;
 static bool onewire_on;
+void pwm_out_set(uint8_t pin, uint8_t divider, uint16_t count, uint16_t high, bool inverted)
+{ (void)pin; (void)divider; (void)count; (void)high; (void)inverted; }
+void pwm_out_hold(uint8_t pin, bool level) { (void)pin; (void)level; }
+void pwm_out_release(uint8_t pin) { (void)pin; }
 void onewire_start(uint8_t pin) { CHECK(pin == 11 && !onewire_on); onewire_on = true; onewire_count = 0; }
 void onewire_stop(void) { CHECK(onewire_on); onewire_on = false; }
 bool onewire_is_idle(void) { return !onewire_count; }

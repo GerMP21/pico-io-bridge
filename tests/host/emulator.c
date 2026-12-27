@@ -12,6 +12,7 @@
  *          GP7 is the output of a generator. When GP6 rises it sends 100 pulses at once, and when GP6 falls
  *          one that is so short that both of its edges arrive in the same interrupt.
  *   1-Wire two thermometers DS18B20, with 21.5 °C and -10.125 °C
+ *   PWM    it says what it is in the error output
  *   UART   RX joined to TX, in the four ports. At some speeds everything arrives wrong: 300 baud with framing
  *          errors, 600 with parity errors, and 1200 with overruns.
  *   ADC    0.825 V, 1.65 V and 3.3 V in GP26, GP27 and GP28
@@ -26,6 +27,7 @@
 #include "cdc-uart.h"
 #include "pio-uart.h"
 #include "onewire.h"
+#include "pwm-out.h"
 #include "logic/capture.h"
 #include "logic/sump.h"
 
@@ -307,6 +309,13 @@ int onewire_get(void)
     memmove(onewire_bits, onewire_bits + 1, --onewire_count * sizeof(int));
     return bit;
 }
+
+void pwm_out_set(uint8_t pin, uint8_t divider, uint16_t count, uint16_t high, bool inverted)
+{
+    fprintf(stderr, "PWM GP%u %u ns of %u%s\n", pin, high * divider * 10, count * divider * 10, inverted ? " inverted" : "");
+}
+void pwm_out_hold(uint8_t pin, bool level) { fprintf(stderr, "PWM GP%u stays %s\n", pin, level ? "high" : "low"); }
+void pwm_out_release(uint8_t pin) { fprintf(stderr, "PWM GP%u free\n", pin); }
 
 uart_inst_t fake_uarts[4] = { { 0 }, { 1 }, { 2 }, { 3 } };
 static struct { uint32_t data[32]; uint read, written, baud; } fifos[4];

@@ -21,6 +21,9 @@ struct pico_onewire *pico_onewire_create(struct platform_device *pdev);
 struct pico_onewire *pico_gpio_onewire(struct device *dev);
 extern const struct attribute_group *pico_gpio_groups[];
 
+/* PWM is part of the GPIO device too */
+int pico_pwm_create(struct platform_device *pdev);
+
 /* SPI keeps the driver spi-dln2. These add and remove its devices, with the lock of the platform device. */
 void pico_spi_add(struct device *dev);
 void pico_spi_unbind(struct device *dev);

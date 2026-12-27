@@ -19,6 +19,8 @@ foreach(name dln2 dln2-rs485)
         dln2-gpio.c
         dln2-onewire.c
         onewire.c
+        dln2-pwm.c
+        pwm-out.c
         dln2-i2c.c
         i2c-bus.c
         dln2-spi.c
@@ -48,6 +50,7 @@ foreach(name dln2 dln2-rs485)
         hardware_gpio
         hardware_i2c
         hardware_pio
+        hardware_pwm
         hardware_spi
     )
 
