@@ -203,7 +203,8 @@ static int pico_i2c_start(struct platform_device *pdev, struct pico_i2c *pico, u
 	pico->adapter.owner = THIS_MODULE;
 	pico->adapter.algo = &pico_i2c_algorithm;
 	pico->adapter.quirks = &pico_i2c_quirks;
-	pico->adapter.retries = 3;
+	/* If another master wins, the program decides what to do. The transfer can be a write. */
+	pico->adapter.retries = 0;
 	pico->adapter.dev.parent = &pdev->dev;
 	pico->adapter.dev.groups = pico_i2c_groups;
 	i2c_set_adapdata(&pico->adapter, pico);

@@ -45,6 +45,9 @@
 #define DLN2_SPI_CPOL                           (1 << 1)
 
 #define DLN2_SPI_MAX_XFER_SIZE          256
+// The hardware goes down to 1537 Hz, but the Linux driver only waits 200 ms for those 256 bytes. A later answer
+// could be taken as the one of the next transfer.
+#define DLN2_SPI_MIN_FREQUENCY          20000
 // The hardware can do up to 16, but the transfers here move one byte per frame
 #define DLN2_SPI_MIN_BPW                4
 #define DLN2_SPI_MAX_BPW                8
@@ -53,10 +56,11 @@
 #define div_round_up(n,d)   (((n) + (d) - 1) / (d))
 
 struct {
-    uint32_t freq;
+    uint32_t freq;      // the one that was asked for
+    uint32_t real_freq;
     uint8_t mode;
     uint8_t bpw;
-} dln2_spi_config;
+} dln2_spi_config = { .freq = DLN2_SPI_DEFAULT_FREQUENCY, .real_freq = DLN2_SPI_DEFAULT_FREQUENCY, .bpw = 8 };
 
 static uint8_t dln2_spi_tmp_buf[DLN2_SPI_MAX_XFER_SIZE];
 
@@ -66,6 +70,22 @@ static const uint8_t dln2_spi_cs_pins[] = { PICO_DEFAULT_SPI_CSN_PIN, 20, 21, 22
 #define DLN2_SPI_CS_ALL     ((1 << DLN2_SPI_CS_COUNT) - 1)
 static uint8_t dln2_spi_cs_enabled;     // a bit for each one
 static uint8_t dln2_spi_cs;             // the selected one
+
+// Uses the nearest clock that isn't faster than the one in the configuration. spi_set_baudrate() can give almost the double of a slow one.
+static void dln2_spi_set_clock(void)
+{
+    uint freq = dln2_spi_config.freq;
+    uint freq_in = clock_get_hz(clk_peri), prescale = 2;
+
+    while (prescale < 254 && freq_in > (uint64_t)prescale * 256 * freq)
+        prescale += 2;
+    uint postdiv = MIN(div_round_up(freq_in, (uint64_t)prescale * freq), 256);
+
+    spi_get_hw(spi_default)->cpsr = prescale;
+    hw_write_masked(&spi_get_hw(spi_default)->cr0, (postdiv - 1) << SPI_SSPCR0_SCR_LSB, SPI_SSPCR0_SCR_BITS);
+    dln2_spi_config.real_freq = freq_in / (prescale * postdiv);
+    LOG1("SPI: actual frequency: %uHz\n", dln2_spi_config.real_freq);
+}
 
 static bool dln2_spi_enable(struct dln2_slot *slot, bool enable)
 {
@@ -105,8 +125,8 @@ static bool dln2_spi_enable(struct dln2_slot *slot, bool enable)
             return dln2_response_error(slot, res);
         }
 
-        uint freq = spi_init(spi_default, dln2_spi_config.freq);
-        LOG1("SPI: actual frequency: %uHz\n", freq);
+        spi_init(spi_default, dln2_spi_config.freq);
+        dln2_spi_set_clock();
 
         spi_set_format(spi_default, dln2_spi_config.bpw, dln2_spi_config.mode & DLN2_SPI_CPOL,
                        dln2_spi_config.mode & DLN2_SPI_CPHA, SPI_MSB_FIRST);
@@ -179,14 +199,6 @@ static bool dln2_spi_set_bpw(struct dln2_slot *slot)
     return dln2_response(slot, 0);
 }
 
-static uint dln2_spi_min_frequency(void)
-{
-    uint freq_in = clock_get_hz(clk_peri);
-    uint prescale = 254, postdiv = 256;
-
-    return freq_in / (prescale * postdiv);
-}
-
 static uint dln2_spi_max_frequency(void)
 {
     uint freq_in = clock_get_hz(clk_peri);
@@ -201,7 +213,6 @@ static bool dln2_spi_set_frequency(struct dln2_slot *slot)
         uint8_t port;
         uint32_t speed;
     } TU_ATTR_PACKED *cmd = dln2_slot_header_data(slot);
-    uint32_t speed;
 
     DLN2_VERIFY_COMMAND_SIZE(slot, sizeof(*cmd));
 
@@ -210,24 +221,23 @@ static bool dln2_spi_set_frequency(struct dln2_slot *slot)
     if (cmd->port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
 
-    if (cmd->speed < dln2_spi_min_frequency())
-        cmd->speed = dln2_spi_min_frequency();
+    if (cmd->speed < DLN2_SPI_MIN_FREQUENCY)
+        cmd->speed = DLN2_SPI_MIN_FREQUENCY;
     else if (cmd->speed > dln2_spi_max_frequency())
         cmd->speed = dln2_spi_max_frequency();
 
-    speed = spi_set_baudrate(spi_default, cmd->speed);
-    LOG1("SPI: actual frequency: %uHz\n", speed);
-    dln2_spi_config.freq = speed;
+    dln2_spi_config.freq = cmd->speed;
+    dln2_spi_set_clock();
 
     // The Linux driver ignores the returned value
-    return dln2_response_u32(slot, speed);
+    return dln2_response_u32(slot, dln2_spi_config.real_freq);
 }
 
 static void dln2_spi_cs_active(bool active)
 {
     // http://dlnware.com/dll/DlnSpiMasterSetDelayAfterSS
-    // With a 0ns delay time, the actual delay will be equal to 1/2 of the SPI clock frequency
-    uint64_t us = div_round_up(dln2_spi_config.freq, 2 * 1000000);
+    // With a 0ns delay time, the actual delay will be equal to 1/2 of the period of the SPI clock
+    uint64_t us = div_round_up(1000000, 2 * dln2_spi_config.real_freq);
     LOG1("    CS=%s wait=%llu\n", active ? "activate" : "deactivate", us);
 
     if (!active)
@@ -545,7 +555,7 @@ bool dln2_handle_spi(struct dln2_slot *slot)
     case DLN2_SPI_PICO_ENABLE_SS:
         return dln2_spi_pico_enable_ss(slot);
     case DLN2_SPI_GET_MIN_FREQUENCY:
-        return dln2_spi_get_frequency(slot, dln2_spi_min_frequency());
+        return dln2_spi_get_frequency(slot, DLN2_SPI_MIN_FREQUENCY);
     case DLN2_SPI_GET_MAX_FREQUENCY:
         return dln2_spi_get_frequency(slot, dln2_spi_max_frequency());
     default:

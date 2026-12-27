@@ -174,7 +174,8 @@ int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len,
     return len;
 }
 
-// 0x51 refuses data, 0x52 holds the bus, and 0x53 takes a long time
+// 0x51 refuses data, 0x52 holds the bus, 0x53 takes a long time, and in 0x54 another master
+// always wins. The memory counts these in its last byte
 uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
 {
     (void)timeout_us;
@@ -184,6 +185,10 @@ uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages,
         return I2C_BUS_TIMEOUT;
     if (addr == 0x53)
         usleep(100000);
+    if (addr == 0x54) {
+        memories[i2c == i2c1][255]++;
+        return I2C_BUS_ARBITRATION;
+    }
     if (addr != 0x50)
         return I2C_BUS_NO_ADDRESS;
     for (const uint8_t *msg = messages; msg < messages + size;) {
@@ -200,9 +205,13 @@ uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages,
     return I2C_BUS_OK;
 }
 
+// A transfer takes its time, because Linux doesn't wait forever
+spi_hw_t spi_host;
+static void spi_wait(size_t len) { usleep(len * 8 * 1000000ull / spi_clock_hz()); }
 int spi_write_read_blocking(spi_inst_t *spi, const uint8_t *src, uint8_t *dst, size_t len)
 {
     (void)spi;
+    spi_wait(len);
     int selected = -1, count = 0;
     for (int cs = 0; cs < 4; cs++) {
         uint pin = (uint[]){ 17, 20, 21, 22 }[cs];
@@ -216,10 +225,11 @@ int spi_write_read_blocking(spi_inst_t *spi, const uint8_t *src, uint8_t *dst, s
 int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t len)
 {
     (void)spi;
+    spi_wait(len);
     memset(dst, repeated, len);
     return len;
 }
-int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len) { (void)spi; (void)src; return len; }
+int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len) { (void)spi; (void)src; spi_wait(len); return len; }
 
 // Each thermometer sends or receives a bit at a time. The line is low if any of them says so.
 struct thermometer {

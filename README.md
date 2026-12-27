@@ -162,7 +162,7 @@ Talks to flash memories, displays, converters and other fast chips. It is the ma
 |---|---|
 | Pins | MISO GP16, CS GP17, SCK GP18, MOSI GP19 |
 | Modes | 0, 1, 2 and 3. CS is active low, and the highest bit goes first |
-| Clock | 1537 Hz to 50 MHz. It is 1 MHz if the program doesn't say it |
+| Clock | 20 kHz to 50 MHz. It is 1 MHz if the program doesn't say it, and never faster than what it says |
 | Bits per word | 4 to 8 |
 | Longest transfer | 4096 bytes |
 

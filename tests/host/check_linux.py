@@ -121,7 +121,7 @@ def check_i2c(found):
         except OSError as error:
             errors.add(errno.errorcode[error.errno])
     print('  no answer is', errors)
-    assert answers == [0x50] and errors == ({'ENXIO', 'EIO', 'ETIMEDOUT'} if ours else {'EREMOTEIO'})
+    assert answers == [0x50] and errors == ({'ENXIO', 'EIO', 'ETIMEDOUT', 'EAGAIN'} if ours else {'EREMOTEIO'})
 
     data = os.urandom(256)
     i2c(fd, 0x50, b'\0' + data[:255])
@@ -177,6 +177,10 @@ def check_pico_i2c(fd, name):
     assert messages((0x51, 0, b'\0')) == 'EIO'
     assert messages((0x52, 0, b'\0')) == 'ETIMEDOUT'
     assert messages((0x53, 0, b'\0'), (0x53, I2C_M_RD, 1)) == 'ENXIO'
+    # Linux doesn't repeat by itself what another master interrupted
+    messages((0x50, 0, b'\xff\0'))
+    assert messages((0x54, 0, b'\0')) == 'EAGAIN'
+    assert messages((0x50, 0, b'\xff'), (0x50, I2C_M_RD, 1)) == [b'\1']
     # Two addresses, more than what fits, nothing, and a flag that the board can't do
     for wrong in (((0x50, 0, b'\0'), (0x51, I2C_M_RD, 1)), ((0x50, 0, bytes(200)), (0x50, 0, bytes(60))),
                   ((0x50, I2C_M_RD, 200), (0x50, I2C_M_RD, 57)), ((0x50, 0, b''),), ((0x50, 0x4000, b'\0'),)):
@@ -253,8 +257,11 @@ def check_spi(found):
         failed = lengths_that_fail(transfer, [*lengths, 1000, 4096])
         assert not failed, f'mode {mode}: {failed}'
     print('  4097 bytes:', lengths_that_fail(transfer, [4097]))
-    # Values that the hardware can't do are rejected
-    for change in ({'hz': 1000}, {'bits': 9}, {'bits': 16}):
+    # The slowest clock, where each block of 256 bytes takes the longest
+    slowest = lengths_that_fail(lambda length: transfer(length, hz=20000), [1, 256, 1024])
+    assert not slowest, f'at 20 kHz: {slowest}'
+    # Values that the board can't do are rejected
+    for change in ({'hz': 19999}, {'bits': 9}, {'bits': 16}):
         try:
             transfer(2, **change)
         except OSError as error:
