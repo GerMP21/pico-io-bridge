@@ -35,6 +35,8 @@ jobs:
       - run: ./build.sh
       - name: Test the protocol
         run: make -C tests/host test
+      - name: Test the logic analyzer in a simulated RP2040
+        run: tests/sim/run.sh
       - name: Build the emulators
         run: make -C tests/host all_emulators
       - name: Build the kernel module

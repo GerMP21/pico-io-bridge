@@ -19,3 +19,5 @@ modules.order
 Module.symvers
 dist/
 dist-notes.md
+tests/sim/node_modules/
+tests/sim/bootrom.*

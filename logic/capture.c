@@ -99,7 +99,10 @@ void capture_stop(void)
     // In this order, because the first one can start the second one
     dma_channel_abort(channel);
     dma_channel_abort(end_channel);
-    pio_sm_clear_fifos(PIO, SM);
+    // It ended waiting to push a word. Forget it, and what is in the FIFO, or they go to the next capture.
+    pio_sm_restart(PIO, SM);
+    while (!pio_sm_is_rx_fifo_empty(PIO, SM))
+        (void)pio_sm_get(PIO, SM);
     static const struct pio_program code = { .length = 1 };
     pio_remove_program(PIO, &code, program);
     started = false;

@@ -28,4 +28,15 @@ It passed with Linux 7.0 of Ubuntu.
 
 `logic_emulator` and `check_logic.py` do the same with the logic analyzer and `sigrok-cli`. Their pins are a counter, so every sample can be checked.
 
-**What it doesn't prove:** electricity, clocks, timing, interrupts, or the USB hardware of the RP2040. The Python tests in `tests` need a real Pico.
+## In a simulated RP2040
+
+```
+$ ./build.sh
+$ tests/sim/run.sh
+```
+
+Runs the compiled logic analyzer in [rp2040js](https://github.com/wokwi/rp2040js), with its PIO, DMA and USB. It needs Node.js.
+
+## What none of them proves
+
+Electricity, the real clocks, and the real timing. Interrupts and the USB hardware are only proved for the logic analyzer, and only as the simulator imitates them. The Python tests in `tests` need a real Pico.
