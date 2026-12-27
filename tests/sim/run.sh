@@ -17,7 +17,7 @@ fi
 # At the same time, and each one's output in order
 node io.mjs "$BUILD_DIR/dln2.uf2" > io.log 2>&1 & io=$!
 result=0
-node logic.mjs "$BUILD_DIR/pico-logic.uf2" || result=1
+node logic.mjs "$BUILD_DIR/dln2.uf2" || result=1
 wait $io || result=1
 cat io.log
 rm io.log

@@ -14,6 +14,6 @@ fi
 
 cmake -B "$BUILD_DIR" -S "$BASE_DIR"
 # Only the firmware, in case the other submodules are there
-make -C "$BUILD_DIR" -j"$(nproc)" dln2 dln2-rs485 pico-logic
+make -C "$BUILD_DIR" -j"$(nproc)" dln2 dln2-rs485
 
-echo "Firmware, in $BUILD_DIR: dln2.uf2, dln2-rs485.uf2 for RS-485 transceivers, and pico-logic.uf2, a logic analyzer"
+echo "Firmware, in $BUILD_DIR: dln2.uf2, and dln2-rs485.uf2 for RS-485 transceivers"

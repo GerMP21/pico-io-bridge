@@ -31,7 +31,6 @@ rm -rf dist
 mkdir dist
 cp "$BUILD_DIR/dln2.uf2" "dist/$name.uf2"
 cp "$BUILD_DIR/dln2-rs485.uf2" "dist/$name-rs485.uf2"
-cp "$BUILD_DIR/pico-logic.uf2" "dist/$name-logic.uf2"
 cp linux/60-pico-usb-io-board.rules dist/
 tar -czf "dist/pico-io-$version.tar.gz" --owner=0 --group=0 --transform "s,^linux/pico-io,pico-io-$version," \
     linux/pico-io/{{core,i2c,adc,spi}.c,pico-io.h,Makefile,dkms.conf}

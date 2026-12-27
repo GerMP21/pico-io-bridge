@@ -23,6 +23,7 @@ enum string_index {
     SERIALNUMBER_IDX,
     DLN2_INTERFACE_NAME_IDX,
     CDC_NAME_IDX,
+    LOGIC_NAME_IDX,
 };
 
 enum interface_index {
@@ -31,6 +32,8 @@ enum interface_index {
     CDC1_DATA_IFCE,
     CDC2_CMD_IFCE,
     CDC2_DATA_IFCE,
+    CDC3_CMD_IFCE,
+    CDC3_DATA_IFCE,
     MAX_N_IFCE,
 };
 
@@ -82,6 +85,7 @@ typedef struct TU_ATTR_PACKED {
     tusb_desc_endpoint_t dln_bulk_in;
     uint8_t cdc1_ifce_desc[TUD_CDC_DESC_LEN];
     uint8_t cdc2_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc3_ifce_desc[TUD_CDC_DESC_LEN];
 } config_descriptor_t;
 
 static config_descriptor_t config_descriptor = {
@@ -121,6 +125,12 @@ static config_descriptor_t config_descriptor = {
         TUD_CDC_DESCRIPTOR(CDC2_CMD_IFCE, CDC_NAME_IDX,
             USBD_CDC_1_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
             USBD_CDC_1_EP_OUT, USBD_CDC_1_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
+    },
+
+    .cdc3_ifce_desc = {
+        TUD_CDC_DESCRIPTOR(CDC3_CMD_IFCE, LOGIC_NAME_IDX,
+            USBD_CDC_2_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
+            USBD_CDC_2_EP_OUT, USBD_CDC_2_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
     },
 };
 
@@ -173,6 +183,8 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
         str = "DLN2";
     } else if (index == CDC_NAME_IDX) {
         str = "Pico USB CDC";
+    } else if (index == LOGIC_NAME_IDX) {
+        str = "Logic analyzer";
     } else {
         return NULL;
     }

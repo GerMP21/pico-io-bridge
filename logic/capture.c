@@ -6,6 +6,7 @@
 #include <pico/stdlib.h>
 
 #include "capture.h"
+#include "dln2.h"
 
 #define PIO pio0
 #define SM  0
@@ -25,10 +26,17 @@ void capture_init(void)
     channel = dma_claim_unused_channel(true);
     end_channel = dma_claim_unused_channel(true);
     pio_sm_claim(PIO, SM);
+}
+
+// The pins that nothing else is using have a pull down, which would change a signal with weak pull ups. The
+// others are only watched, and nothing changes in them.
+static void set_pull_downs(bool on)
+{
     for (uint pin = 0; pin < CAPTURE_CHANNELS; pin++) {
-        // Without the pull down, which would change a signal with weak pull ups
-        gpio_init(pin);
-        gpio_disable_pulls(pin);
+        if (dln2_pin_is_requested(pin, 0)) {
+            gpio_set_input_enabled(pin, true);
+            gpio_set_pulls(pin, false, on);
+        }
     }
 }
 
@@ -74,6 +82,10 @@ bool capture_start(uint8_t base, uint8_t sample_bytes, uint32_t divider, uint32_
     channel_config_set_chain_to(&dma, end_channel);
     dma_channel_configure(channel, &dma, buffer, &PIO->rxf[SM], count / 4, true);
 
+    set_pull_downs(false);
+    // For the signals to reach their level
+    busy_wait_us_32(10);
+
     started = true;
     pio_sm_set_enabled(PIO, SM, true);
     return true;
@@ -105,6 +117,7 @@ void capture_stop(void)
         (void)pio_sm_get(PIO, SM);
     static const struct pio_program code = { .length = 1 };
     pio_remove_program(PIO, &code, program);
+    set_pull_downs(true);
     started = false;
 }
 

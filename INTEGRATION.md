@@ -48,7 +48,7 @@ The two serial ports are interfaces 1 and 3, so a program that numbers them by i
 | I2C longest write, and longest read | 256 bytes each. More gives `EOPNOTSUPP` | Seen |
 | I2C no answer | `EREMOTEIO`. With the module, `ENXIO` | Seen |
 | SPI modes | 0, 1, 2 and 3, with CS active low | Seen |
-| SPI clock | 1922 Hz to 62.5 MHz. Below that gives `EINVAL` | Read; the low end, seen |
+| SPI clock | 1537 Hz to 50 MHz. Below that gives `EINVAL` | Read; the low end, seen |
 | SPI bits per word | 4 to 8 | Read; 9 and 16 are refused, seen |
 | SPI longest transfer | 4096 bytes, by `bufsiz` of `spidev`. The driver divides it in pieces of 256 without releasing CS | Seen; CS, read |
 | ADC | 10 bits, or 12 with the module. The reference is the 3.3 V supply of the Pico | Seen |
@@ -106,7 +106,7 @@ The file `name` says which driver it has: `dln2-adc`, or `pico-adc` with the mod
 
 ## Logic analyzer
 
-The firmware `pico-logic.uf2` is another device with the same USB identifier. **Only its product name tells it apart:** `Pico USB I/O Board Logic`. It has one serial port, `:1.0/tty/ttyACM*`, and none of the buses of above.
+It is the third serial port, `:1.5/tty/ttyACM*`, and works while everything else does. **It isn't a serial port of the circuit, so don't offer it as one.** The file `interface` of `:1.5` says `Logic analyzer`. It watches GP0 to GP15 without taking them, so it can also show the I2C and the serial ports of the board.
 
 - `sigrok-cli` 0.7.2 uses it with `--driver ols:conn=/dev/ttyACM0`. Seen with captures of up to 200,000 samples at 100 MHz and 100,000 with 16 channels, where every sample was right.
 - The names of the channels are `0` to `15`, without a `D`.
@@ -123,11 +123,11 @@ Bridge {
     slug: "pico",
     vendor: 0x1d50,
     products: &[0x6170],
-    protocols: &[Protocol::I2c, Protocol::Gpio, Protocol::Adc, Protocol::Uart, Protocol::Spi],
+    protocols: &[Protocol::I2c, Protocol::Gpio, Protocol::Adc, Protocol::Uart, Protocol::Spi, Protocol::Logic],
     i2c: Some(I2cLimits { clock_hz: 100_000, max_write: 256, max_read: 256, max_write_before_read: 256 }),
     spi: Some(SpiLimits {
         modes: &[0, 1, 2, 3],
-        clock_hz: Some((1_922, 62_500_000)),
+        clock_hz: Some((1_537, 50_000_000)),
         cs_high: false,
         max_transfer: 4096,
         max_segment: 4096,
@@ -145,7 +145,7 @@ This compiles nowhere yet. What that table can't express, and must be decided th
 4. This is the first bridge that announces edges, which `gpio.rs` says that none can. It must tell the user the limits of above.
 5. GP16, GP18 and GP19 must not be offered as GPIO.
 6. A `bcdDevice` older than `0014` must be refused.
-7. `logic.rs` always uses the driver `fx2lafw` and the USB address. The analyzer needs `ols` and the serial port, and its own entry in the table, which can't be found by identifier alone.
+7. `logic.rs` always uses the driver `fx2lafw` and the USB address. The analyzer needs `ols` and the serial port `:1.5`, which must not appear as a UART.
 8. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
 
 `tests/host/emulator` can replace the board in its `tests/vm`.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: CC0-1.0
-"""Uses the emulator of the logic analyzer with sigrok-cli. Run it as root, in a virtual machine.
+"""Uses the logic analyzer of the emulator with sigrok-cli. Run it as root, in a virtual machine.
 
 It needs sigrok-cli and the modules vhci-hcd and cdc-acm. See README.md.
 """
@@ -30,7 +30,7 @@ def expected(channels, samples):
 
 
 def main():
-    emulator = subprocess.Popen([os.path.join(HERE, 'logic_emulator')])
+    emulator = subprocess.Popen([os.path.join(HERE, 'emulator')])
     failures = 0
 
     def check(name, right):
@@ -40,9 +40,11 @@ def main():
 
     try:
         end = time.monotonic() + 15
-        while not (ports := glob.glob('/sys/bus/usb/devices/*:1.0/tty/ttyACM*')) and time.monotonic() < end:
+        while not (ports := glob.glob('/sys/bus/usb/devices/*:1.5/tty/ttyACM*')) and time.monotonic() < end:
             time.sleep(0.2)
         port = '/dev/' + os.path.basename(ports[0])
+        with open(os.path.join(ports[0], '../../interface')) as file:
+            check('its name', file.read().strip() == 'Logic analyzer')
         time.sleep(0.5)
         for channels, rate, samples in (
                 (range(16), '1m', 100000), (range(8), '100m', 200000), (range(8, 16), '20m', 1000),

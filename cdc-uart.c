@@ -18,6 +18,7 @@
 
 #include "dln2.h"
 #include "cdc-uart.h"
+#include "logic/sump.h"
 
 #ifndef PICO_HOST
 #include <hardware/sync.h>
@@ -49,7 +50,7 @@ static const struct {
     [OVERRUN] = { CDC_UART_OVERRUN_ERROR, 1 << 6 },
 };
 
-static uint32_t errors[CFG_TUD_CDC][NUM_ERRORS];
+static uint32_t errors[CDC_UARTS][NUM_ERRORS];
 
 struct cdc_serial_state {
     uint8_t request_type;
@@ -62,9 +63,9 @@ struct cdc_serial_state {
 
 #if CDC_UART_RS485
 // Set while the host sends a break
-static volatile bool breaks[CFG_TUD_CDC];
-static repeating_timer_t rs485_timers[CFG_TUD_CDC];
-static volatile bool rs485_sending[CFG_TUD_CDC];
+static volatile bool breaks[CDC_UARTS];
+static repeating_timer_t rs485_timers[CDC_UARTS];
+static volatile bool rs485_sending[CDC_UARTS];
 
 static uint rs485_pin(uint8_t itf)
 {
@@ -105,7 +106,7 @@ static bool rs485_send(uint8_t itf)
 void cdc_uart_init(void)
 {
     // The bus is listened to from the beginning, whether the ports are opened or not
-    for (uint8_t itf = 0; itf < CFG_TUD_CDC; itf++) {
+    for (uint8_t itf = 0; itf < CDC_UARTS; itf++) {
         dln2_pin_request(rs485_pin(itf), DLN2_MODULE_UART);
         gpio_init(rs485_pin(itf));
         gpio_put(rs485_pin(itf), 0);
@@ -120,6 +121,10 @@ void cdc_uart_init(void)
 
 void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const* p_line_coding)
 {
+    // The speed of the logic analyzer means nothing
+    if (itf >= CDC_UARTS)
+        return;
+
     uart_inst_t *uart = uart_get_instance(itf);
     uint8_t data_bits = p_line_coding->data_bits;
     uint8_t stop_bits = p_line_coding->stop_bits;
@@ -164,7 +169,13 @@ void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const* p_line_coding)
 // The port can't tell them apart, so once opened it keeps working whatever DTR does.
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
 {
-    static bool prev_dtr[CFG_TUD_CDC];
+    if (itf == CDC_LOGIC) {
+        if (dtr)
+            sump_open();
+        return;
+    }
+
+    static bool prev_dtr[CDC_UARTS];
     const uint tx_pin = !itf ? UART0_TX_PIN : UART1_TX_PIN;
     const uint rx_pin = !itf ? UART0_RX_PIN : UART1_RX_PIN;
     uart_inst_t *uart = uart_get_instance(itf);
@@ -211,6 +222,9 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
 
 void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms)
 {
+    if (itf >= CDC_UARTS)
+        return;
+
     uart_inst_t *uart = uart_get_instance(itf);
 
     // Linux handles the duration by first sending 0xffff, wait and then sending 0.
@@ -296,7 +310,7 @@ static void cdc_write_bytes(uint8_t itf)
 // most one error of each kind, and the rest wait for the next ones.
 static void cdc_send_errors(uint8_t itf)
 {
-    static CFG_TUSB_MEM_ALIGN struct cdc_serial_state messages[CFG_TUD_CDC];
+    static CFG_TUSB_MEM_ALIGN struct cdc_serial_state messages[CDC_UARTS];
     const uint8_t ep = !itf ? USBD_CDC_0_EP_CMD : USBD_CDC_1_EP_CMD;
     uint16_t state = 0;
 
@@ -327,7 +341,7 @@ static void cdc_send_errors(uint8_t itf)
 
 void cdc_uart_task(void)
 {
-    for (int itf = 0; itf < CFG_TUD_CDC; itf++) {
+    for (int itf = 0; itf < CDC_UARTS; itf++) {
         // The pins are requested when the port is opened for the first time
         if (!tud_ready() || !dln2_pin_is_requested(!itf ? UART0_TX_PIN : UART1_TX_PIN, DLN2_MODULE_UART))
             continue;

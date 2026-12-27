@@ -329,6 +329,7 @@ static void timer_fires(void)
 }
 void uart_putc_raw(uart_inst_t *u, char c) { (void)u; CHECK(pins[UART0_DE_PIN] == CDC_UART_RS485); sent[sent_len++] = c; sending = true; }
 
+void sump_open(void) { CHECK(false); }
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
 void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms);
 

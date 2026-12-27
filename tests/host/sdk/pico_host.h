@@ -71,7 +71,7 @@ static inline void sleep_us(uint64_t us) { (void)us; }
 void gpio_put(uint pin, bool value);
 
 #define clk_peri 0
-static inline uint32_t clock_get_hz(int clock) { (void)clock; return 125000000; }
+static inline uint32_t clock_get_hz(int clock) { (void)clock; return 100000000; }
 
 typedef int i2c_inst_t;
 #define i2c_default ((i2c_inst_t *)0)

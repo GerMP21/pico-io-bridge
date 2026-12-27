@@ -15,12 +15,13 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 
 | Bus | Pins | Limits |
 |---|---|---|
-| I2C | SDA GP4, SCL GP5 | 100 kHz, 256 bytes at once. It needs external pull-up resistors |
-| SPI | MISO GP16, CS GP17, SCK GP18, MOSI GP19 | One chip, modes 0 to 3, up to 62.5 MHz |
+| I2C | SDA GP4, SCL GP5 | 100 kHz, or up to 1 MHz with the kernel module. 256 bytes at once. It needs external pull-up resistors |
+| SPI | MISO GP16, CS GP17, SCK GP18, MOSI GP19 | One chip, modes 0 to 3, up to 50 MHz |
 | UART | TX GP0, RX GP1 | No flow control. It counts reception errors |
 | UART | TX GP8, RX GP9 | The same |
-| ADC | GP26, GP27, GP28 | 10 bits, 0 to 3.3 V |
+| ADC | GP26, GP27, GP28 | 10 bits, or 12 with the kernel module. 0 to 3.3 V |
 | GPIO | Any other from GP0 to GP22, and the LED in GP25 as an output | |
+| [Logic analyzer](#logic-analyzer) | GP0 to GP15, whatever they are doing | 16 channels, up to 100 MHz |
 
 **All the pins are 3.3 V. 5 V destroys them.**
 
@@ -48,7 +49,7 @@ There are two firmwares. ```dln2.uf2``` is the normal one. ```dln2-rs485.uf2``` 
 
 # Logic analyzer
 
-```pico-logic.uf2``` turns the Pico into a logic analyzer, **instead of** the I/O board. Use another Pico to have both.
+It is always there, as the third ```ttyACM``` of the board, and works at the same time as everything else.
 
 | | |
 |---|---|
@@ -57,15 +58,20 @@ There are two firmwares. ```dln2.uf2``` is the normal one. ```dln2-rs485.uf2``` 
 | Longest capture | 229,376 samples with channels 0 to 7 or 8 to 15, and 114,688 with both groups |
 | Triggers | None. The capture starts at once |
 
-It works with the ```sigrok-cli``` 0.7.2 and the PulseView that distributions have, with the driver ```ols```. Use the ```ttyACM``` of the Pico:
+It works with the ```sigrok-cli``` 0.7.2 and the PulseView that distributions have, with the driver ```ols```. ```if05``` is its port:
 ```
-$ sigrok-cli -d ols:conn=/dev/ttyACM0 --show
-$ sigrok-cli -d ols:conn=/dev/ttyACM0 -C 0,1 --config samplerate=1m --samples 100000 -o capture.sr
+$ ls /dev/serial/by-id/*Pico_USB_I_O_Board*-if05
+```
+Here it is ```/dev/ttyACM2```:
+```
+$ sigrok-cli -d ols:conn=/dev/ttyACM2 --show
+$ sigrok-cli -d ols:conn=/dev/ttyACM2 -C 0,1 --config samplerate=1m --samples 100000 -o capture.sr
 ```
 
+- **It only watches the pins**, so it can also show what the board itself sends and receives: channels 4 and 5 are its I2C, and 0, 1, 8 and 9 its serial ports. SPI is in GP16 to GP19, which it doesn't see.
 - **The memory of the Pico holds the whole capture**, and it is sent at the end. So it is good for fast signals and short times: at 1 MHz it lasts 0.2 seconds.
 - **If something can't be done, sigrok waits forever**, because the protocol can't say why. That happens with a trigger, a rate above 100 MHz or below 48 Hz, compression, an external clock, or if samples were lost. Stop it with Ctrl+C.
-- The inputs have no pull resistors, so a channel with nothing connected shows noise.
+- A pin that nothing uses has no pull resistor during the capture, so a channel with nothing connected shows noise.
 - The program chooses the nearest rate that is possible. For example, 30 MHz becomes 33.3 MHz.
 
 
@@ -88,7 +94,7 @@ $ cd pico-usb-io-board
 $ ./build.sh
 ```
 
-The first time it also downloads the pico-sdk. The firmware is ```build/dln2.uf2```, ```build/dln2-rs485.uf2``` for [RS-485](#rs-485), and ```build/pico-logic.uf2``` is the [logic analyzer](#logic-analyzer). The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
+The first time it also downloads the pico-sdk. The firmware is ```build/dln2.uf2```, and ```build/dln2-rs485.uf2``` for [RS-485](#rs-485). The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
 
 It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tried.
 
@@ -96,7 +102,7 @@ It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tri
 # Install
 
 1. Hold the BOOTSEL button of the Pico while connecting it. It appears as a drive called ```RPI-RP2```.
-2. Copy ```dln2.uf2``` to it, or the one for RS-485 or the logic analyzer. The Pico restarts as the I/O board.
+2. Copy ```dln2.uf2``` to it, or the one for RS-485. The Pico restarts as the I/O board.
 
 ```lsusb``` shows it as ```1d50:6170```, and ```lsusb -v -d 1d50:6170``` has the version in ```bcdDevice```, which is ```0.14```.
 
@@ -136,7 +142,7 @@ $ sudo cp linux/60-pico-usb-io-board.rules /etc/udev/rules.d/
 $ sudo udevadm control --reload
 ```
 
-**4. Connect the board again and check it.** There must be one ```spidev```, two ```ttyACM```, one ```gpiochip``` and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
+**4. Connect the board again and check it.** There must be one ```spidev```, three ```ttyACM```, one ```gpiochip``` and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
 ```
 $ ls /dev/spidev* /dev/ttyACM* /dev/gpiochip*
 $ grep -lE 'dln2|pico' /sys/bus/i2c/devices/i2c-*/name /sys/bus/iio/devices/*/name

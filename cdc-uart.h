@@ -26,6 +26,9 @@
 #define UART1_RX_PIN 9
 #endif
 
+// The first CDC ports are serial ports
+#define CDC_UARTS 2
+
 // Turns the driver of an RS-485 transceiver on while sending. See README.md.
 #ifndef CDC_UART_RS485
 #define CDC_UART_RS485 0

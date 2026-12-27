@@ -61,7 +61,7 @@ static void send_metadata(void)
         0x41, 2,                    // version of the protocol
         0,
     };
-    tud_cdc_write(metadata, sizeof(metadata));
+    tud_cdc_n_write(CDC_LOGIC, metadata, sizeof(metadata));
 }
 
 static void run(void)
@@ -86,13 +86,13 @@ static void execute(void)
     switch (command[0]) {
     case CMD_RESET:
         reset();
-        tud_cdc_write_clear();
+        tud_cdc_n_write_clear(CDC_LOGIC);
         break;
     case CMD_RUN:
         run();
         break;
     case CMD_ID:
-        tud_cdc_write("1ALS", 4);
+        tud_cdc_n_write(CDC_LOGIC, "1ALS", 4);
         break;
     case CMD_METADATA:
         send_metadata();
@@ -112,7 +112,7 @@ static void execute(void)
             asked.trigger |= value;
         break;
     }
-    tud_cdc_write_flush();
+    tud_cdc_n_write_flush(CDC_LOGIC);
 }
 
 // The last sample goes first
@@ -120,11 +120,11 @@ static void send_capture(void)
 {
     const uint8_t *data = capture_data();
 
-    while (to_send && tud_cdc_write_available() >= sample_bytes) {
+    while (to_send && tud_cdc_n_write_available(CDC_LOGIC) >= sample_bytes) {
         to_send -= sample_bytes;
-        tud_cdc_write(data + to_send, sample_bytes);
+        tud_cdc_n_write(CDC_LOGIC, data + to_send, sample_bytes);
     }
-    tud_cdc_write_flush();
+    tud_cdc_n_write_flush(CDC_LOGIC);
 
     if (!to_send)
         capture_stop();
@@ -138,7 +138,7 @@ void sump_task(void)
     if (!tud_ready())
         return;
 
-    while (tud_cdc_read(&byte, 1)) {
+    while (tud_cdc_n_read(CDC_LOGIC, &byte, 1)) {
         command[command_len++] = byte;
         if (command_len < ((command[0] & CMD_LONG) ? 5 : 1))
             continue;
@@ -160,14 +160,10 @@ void sump_task(void)
     }
 }
 
-void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
+void sump_open(void)
 {
-    (void)itf; (void)rts;
-
     // A program that ended in the middle of a command doesn't spoil the next one
-    if (dtr) {
-        command_len = 0;
-        reset();
-        tud_cdc_write_clear();
-    }
+    command_len = 0;
+    reset();
+    tud_cdc_n_write_clear(CDC_LOGIC);
 }

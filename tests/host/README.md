@@ -18,7 +18,7 @@ Sends to the firmware the messages that the Linux drivers send, and checks the r
 
 ```
 $ ./build.sh    # the first time, because it downloads TinyUSB
-$ make -C tests/host all_emulators
+$ make -C tests/host emulator
 # modprobe vhci-hcd
 # tests/host/check_linux.py
 # tests/host/check_logic.py
@@ -26,7 +26,7 @@ $ make -C tests/host all_emulators
 
 It passed with Linux 7.0 of Ubuntu.
 
-`logic_emulator` and `check_logic.py` do the same with the logic analyzer and `sigrok-cli`. Their pins are a counter, so every sample can be checked.
+`check_logic.py` does the same with the logic analyzer and `sigrok-cli`. Its pins are a counter, so every sample can be checked.
 
 ## In a simulated RP2040
 
@@ -35,8 +35,8 @@ $ ./build.sh
 $ tests/sim/run.sh
 ```
 
-Runs the compiled logic analyzer in [rp2040js](https://github.com/wokwi/rp2040js), with its PIO, DMA and USB. It needs Node.js.
+Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the I2C and ADC commands of `linux/pico-io`, and the logic analyzer with its PIO and DMA. It needs Node.js.
 
 ## What none of them proves
 
-Electricity, the real clocks, and the real timing. Interrupts and the USB hardware are only proved for the logic analyzer, and only as the simulator imitates them. The Python tests in `tests` need a real Pico.
+Electricity, the real clocks, and the real timing. The hardware of the RP2040 is only proved as the simulator imitates it, and SPI, the serial ports and GPIO not even that. The Python tests in `tests` need a real Pico.

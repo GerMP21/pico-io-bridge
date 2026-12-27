@@ -5,7 +5,7 @@
  */
 import { Pico, check, finish } from './sim.mjs';
 
-const HZ = 125e6;
+const HZ = 100e6;
 const pico = new Pico(process.argv[2], HZ);
 const i2c = pico.mcu.i2c[0], { clock } = pico.sim;
 

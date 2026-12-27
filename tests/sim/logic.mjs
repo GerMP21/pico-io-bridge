@@ -18,10 +18,11 @@ machine.step = () => {
   count++;
 };
 
-function capture(flags, divider, samples, bytes, ms) {
+function capture(flags, divider, samples, bytes, ms, during = () => {}) {
   const d = divider - 1, n = samples / 4 - 1;
   pico.received = [];
   pico.send(0x80, d & 255, (d >> 8) & 255, d >> 16, 0, 0x81, n & 255, n >> 8, n & 255, n >> 8, 0x82, flags & 255, flags >> 8, 0, 0, 1);
+  during();
   pico.run(ms, () => pico.received.length >= samples * bytes);
   pico.run(1);
   const got = pico.received, all = [];
@@ -61,5 +62,20 @@ check('works after that', capture(0x38, 1, 1024, 1, 50).length === 1024);
 check('refuses compression', capture(0x138, 1, 1024, 1, 5).length === 0);
 check('refuses a rate that is too low', capture(0x38, 2097153, 1024, 1, 5).length === 0);
 check('works after that', capture(0x38, 1, 1024, 1, 50).length === 1024);
+
+// The other functions of the board work while it captures, and don't change the samples
+pico.stepsPerCycle = 0.1;
+count = 0;
+const answers = [];
+const watched = capture(0x30, 100, 20000, 2, 300, () => {
+  answers.push(pico.dln2(3, 0x301, [0]).result);                          // I2C, enabled
+  for (let i = 0; i < 5; i++) {
+    answers.push(pico.dln2(3, 0x341, [0, 0x50, 1, 0x80]).data[0]);        // nobody answers
+    answers.push(pico.dln2(5, 0x640, [0, 0]).result);                     // ADC
+  }
+  answers.push(machine.enabled && count < 20000);
+});
+check('other buses during a capture', String(answers) === `0,${'1,0,'.repeat(5)}true`, answers);
+check('  and the capture', watched.length === 20000 && watched.every((value, i) => value === ((watched[0] + i) & 0xffff)), watched.length);
 
 finish();

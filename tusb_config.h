@@ -20,7 +20,8 @@
 //#undef CFG_TUSB_DEBUG
 //#define CFG_TUSB_DEBUG              2
 
-#define CFG_TUD_CDC 2
+// Two serial ports and the logic analyzer
+#define CFG_TUD_CDC 3
 
 #define CFG_TUD_CDC_RX_BUFSIZE 1024
 #define CFG_TUD_CDC_TX_BUFSIZE 1024
@@ -30,12 +31,15 @@
 
 #define USBD_CDC_0_EP_CMD 0x81
 #define USBD_CDC_1_EP_CMD 0x83
+#define USBD_CDC_2_EP_CMD 0x85
 
 #define USBD_CDC_0_EP_OUT 0x01
 #define USBD_CDC_1_EP_OUT 0x03
+#define USBD_CDC_2_EP_OUT 0x05
 
 #define USBD_CDC_0_EP_IN 0x82
 #define USBD_CDC_1_EP_IN 0x84
+#define USBD_CDC_2_EP_IN 0x86
 
 #define USBD_DLN_EP_IN 0x89
 #define USBD_DLN_EP_OUT 0x09
