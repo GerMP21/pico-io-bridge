@@ -7,3 +7,4 @@ __pycache__
 gpio_pulse
 !gpio_pulse/
 *.o
+tests/host/test_host

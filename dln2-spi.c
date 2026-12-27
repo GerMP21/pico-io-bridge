@@ -237,6 +237,7 @@ static bool dln2_spi_read_write(struct dln2_slot *slot)
     uint8_t attr = cmd->attr;
     uint16_t *size = dln2_slot_response_data(slot);
     uint8_t *buf = dln2_slot_response_data(slot) + sizeof(*size);
+    uint16_t xfer_size = cmd->size;
 
     size_t len = dln2_slot_header_data_size(slot);
     if (len < 4)
@@ -260,9 +261,12 @@ static bool dln2_spi_read_write(struct dln2_slot *slot)
     if (!(attr & DLN2_SPI_ATTR_LEAVE_SS_LOW))
         dln2_spi_cs_active(false);
 
-    memcpy(buf, dln2_spi_tmp_buf, cmd->size);
+    // The response overlaps the command, so cmd can't be used from here on.
+    // The Linux driver returns -EPROTO if this size differs from the requested one.
+    put_unaligned_le16(xfer_size, size);
+    memcpy(buf, dln2_spi_tmp_buf, xfer_size);
 
-    return dln2_response(slot, sizeof(uint16_t) + cmd->size);
+    return dln2_response(slot, sizeof(*size) + xfer_size);
 }
 
 static bool dln2_spi_read(struct dln2_slot *slot)

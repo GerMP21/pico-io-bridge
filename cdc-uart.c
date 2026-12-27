@@ -58,14 +58,32 @@ void tud_cdc_line_coding_cb(uint8_t itf, cdc_line_coding_t const* p_line_coding)
 // When a port is opened using pyserial this function is called with dtr=true and rts=true.
 // It is called before tud_cdc_line_coding_cb()
 // When the port is closed it is called with dtr=false and rts=false.
+//
+// DTR going high means that the port was opened. DTR going low can mean that it was closed, but also
+// that the program lowered the lines after opening it, which is common because they reset many boards.
+// The port can't tell them apart, so once opened it keeps working whatever DTR does.
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
 {
+    static bool prev_dtr[CFG_TUD_CDC];
     const uint tx_pin = !itf ? UART0_TX_PIN : UART1_TX_PIN;
     const uint rx_pin = !itf ? UART0_RX_PIN : UART1_RX_PIN;
     uart_inst_t *uart = uart_get_instance(itf);
     cdc_line_coding_t line_coding;
+    bool opened = dtr && !prev_dtr[itf];
 
-    if (!dtr || dln2_pin_is_requested(tx_pin, DLN2_MODULE_UART))
+    prev_dtr[itf] = dtr;
+
+    if (dln2_pin_is_requested(tx_pin, DLN2_MODULE_UART)) {
+        if (opened) {
+            // Drop what arrived while the port was closed
+            while (uart_is_readable(uart))
+                uart_getc(uart);
+            tud_cdc_n_write_clear(itf);
+        }
+        return;
+    }
+
+    if (!dtr)
         return;
 
     // There's no way to tell the host that the pins are in use
@@ -115,8 +133,13 @@ static void cdc_write_bytes(uint8_t itf)
     uart_inst_t *uart = uart_get_instance(itf);
     unsigned int uart_count = 0, cdc_count;
     uint8_t buf[32];
+    // While DTR is low TinyUSB overwrites the oldest data when its FIFO is full, so don't exceed it
+    uint32_t room = tud_cdc_n_write_available(itf);
 
-    while (uart_is_readable(uart) && uart_count < sizeof(buf))
+    if (room > sizeof(buf))
+        room = sizeof(buf);
+
+    while (uart_is_readable(uart) && uart_count < room)
         buf[uart_count++] = uart_getc(uart);
 
     if (!uart_count)
@@ -134,7 +157,8 @@ static void cdc_write_bytes(uint8_t itf)
 void cdc_uart_task(void)
 {
     for (int itf = 0; itf < CFG_TUD_CDC; itf++) {
-        if (!tud_cdc_n_connected(itf))
+        // The pins are requested when the port is opened for the first time
+        if (!tud_ready() || !dln2_pin_is_requested(!itf ? UART0_TX_PIN : UART1_TX_PIN, DLN2_MODULE_UART))
             continue;
         cdc_write_bytes(itf);
         uart_write_bytes(itf);

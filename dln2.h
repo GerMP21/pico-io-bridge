@@ -49,7 +49,9 @@ struct dln2_response {
 } TU_ATTR_PACKED;
 
 #define DLN2_MAX_SLOTS   16
-#define DLN2_BUF_SIZE    (256 + sizeof(struct dln2_response))
+// The Linux drivers transfer up to 256 bytes at once. The longest message is an I2C write, with 9 bytes
+// before its data: port, address, memory address and its length, and buffer length.
+#define DLN2_BUF_SIZE    (sizeof(struct dln2_header) + 9 + 256)
 
 struct dln2_slot {
     uint8_t data[DLN2_BUF_SIZE];

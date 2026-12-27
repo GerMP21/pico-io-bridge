@@ -18,6 +18,15 @@ $ ./build.sh
 
 The ```BUILD_DIR``` environment variable can be used to put the build files elsewhere.
 
+# Test
+
+The protocol code can be tested on the computer, without a Pico:
+```
+$ make -C tests/host
+```
+
+The Python tests in ```tests``` need a Pico connected to a Linux computer.
+
 
 # License
 
