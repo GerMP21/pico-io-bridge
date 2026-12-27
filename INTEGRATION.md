@@ -18,12 +18,11 @@ What a program needs to know to offer this board as a bridge. It was written for
 |---|---|
 | UART | Nothing |
 | I2C, GPIO, ADC | `linux/60-pico-usb-io-board.rules` in `/etc/udev/rules.d`, or in `/usr/lib/udev/rules.d` for a package |
-| SPI | The same, and the module `linux/pico-spi` |
-| I2C with another clock or a repeated start | The same, and the module `linux/pico-i2c` |
+| SPI | The same, and the module `linux/pico-io` |
+| I2C with another clock or a repeated start, and ADC with 12 bits | The same as SPI |
 
 - **The rule** gives the board to the driver `dln2`, which only knows the identifier of another adapter, also in Linux 7.0.
-- **`pico-spi`** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-spi`. It uses clang if the kernel was built with it.
-- **`pico-i2c`** is optional. It takes the place of `i2c-dln2` only in this board, and has the same license.
+- **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It also takes the place of `i2c-dln2` and `dln2-adc` in this board, and of no other one. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-io`. It uses clang if the kernel was built with it.
 - **Permissions** are not in the rule. The program that uses the nodes must give them to its group.
 
 ## Buses
@@ -45,31 +44,31 @@ The two serial ports are interfaces 1 and 3, so a program that numbers them by i
 
 | | Value | |
 |---|---|---|
-| I2C clock | 100 kHz, fixed. With `pico-i2c`, 50 kHz to 1 MHz | Read; with `pico-i2c`, seen |
+| I2C clock | 100 kHz, fixed. With the module, 50 kHz to 1 MHz | Read; with the module, seen |
 | I2C longest write, and longest read | 256 bytes each. More gives `EOPNOTSUPP` | Seen |
-| I2C no answer | `EREMOTEIO`. With `pico-i2c`, `ENXIO` | Seen |
+| I2C no answer | `EREMOTEIO`. With the module, `ENXIO` | Seen |
 | SPI modes | 0, 1, 2 and 3, with CS active low | Seen |
 | SPI clock | 1922 Hz to 62.5 MHz. Below that gives `EINVAL` | Read; the low end, seen |
 | SPI bits per word | 4 to 8 | Read; 9 and 16 are refused, seen |
 | SPI longest transfer | 4096 bytes, by `bufsiz` of `spidev`. The driver divides it in pieces of 256 without releasing CS | Seen; CS, read |
-| ADC | 10 bits, with the 3.3 V supply of the Pico as reference | Read |
+| ADC | 10 bits, or 12 with the module. The reference is the 3.3 V supply of the Pico | Seen |
 
 ### I2C
 
 The name of the adapter says which driver it has: `dln2-i2c-*`, or `pico-i2c-*` with the module.
 
-With `i2c-dln2`:
+Without the module:
 
 - **A write followed by a read releases the bus in between.** The driver sends two separate transfers, and the firmware can't know that they belong together. Most sensors accept it. A chip that requires a repeated start doesn't work, and another master could take the bus in the middle.
 - **Silence and a stuck bus give the same error.** The driver turns every error of the board into `EREMOTEIO`.
 
-With `pico-i2c`:
+With it:
 
 - **All the messages of an `I2C_RDWR` go together**, with a repeated start in between. They must be for one address. They can read 256 bytes in total, and what they write plus 2 bytes for each message can't be more than 263. Anything else gives `EOPNOTSUPP`.
 - **The errors are different:** `ENXIO` if nobody answers at the address, `EIO` if the device refuses a byte, `ETIMEDOUT` if something holds the bus, and `EAGAIN` if another master won it.
 - **The clock** is in the file `bus_frequency` of the adapter, in Hz. It can be read by anybody, and written by root. The board rounds it, and reading it gives the real one.
 
-With both:
+Always:
 
 - **It needs external pull-up resistors.** The firmware doesn't turn on the ones of the Pico.
 
@@ -88,7 +87,11 @@ With both:
 
 ### ADC
 
-The scale is in a file called `scale`, not `in_voltage_scale`, and it is wrong: it says 0.003222656, which are volts, and IIO uses millivolts. Ignore it and use 3300 / 1024 mV for each step.
+The file `name` says which driver it has: `dln2-adc`, or `pico-adc` with the module.
+
+- **`pico-adc`** has 4096 steps, and each voltage has its own scale, in the millivolts that IIO uses: `in_voltage0_scale` is 0.805664062. `in_voltage3` is the supply of the board, and `in_temp` the temperature of the chip. A pin in use as GPIO gives `EBUSY`. Each reading is the average of 16. It has no buffer, and so no node in `/dev`.
+- **`dln2-adc`** has 1024 steps. Its scale is in a file called `scale`, not `in_voltage_scale`, and it is wrong: it says 0.003222656, which are volts. Ignore it and use 3300 / 1024 mV for each step.
+- **Interpres needs a change for either:** `adc.rs` takes for granted 1024 steps, and that a scale of 1 mV or less is unknown.
 
 ### UART
 

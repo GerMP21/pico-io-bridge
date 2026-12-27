@@ -220,7 +220,7 @@ static void test_i2c(void)
     CHECK(RESULT == DLN2_RES_I2C_MASTER_SENDING_ADDRESS_FAILED);
 }
 
-/* The commands of linux/pico-i2c */
+/* The commands of linux/pico-io */
 static uint pico_i2c(const void *messages, size_t size)
 {
     uint8_t msg[300] = { 0, 0x50 };

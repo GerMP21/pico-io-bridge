@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: CC0-1.0
 """Uses every bus of the emulator through the drivers of Linux. Run it as root, in a virtual machine.
 
-It needs the modules vhci-hcd, dln2 and its functions, cdc-acm, spidev and linux/pico-spi, and udev with
+It needs the modules vhci-hcd, dln2 and its functions, cdc-acm, spidev and linux/pico-io, and udev with
 linux/60-pico-usb-io-board.rules. See README.md.
 """
 import ctypes
@@ -29,6 +29,13 @@ PATTERNS = {
 }
 
 
+# If the module pico-io is installed. Without it there is no SPI, and the rest has the drivers of dln2.
+MODULE = (subprocess.run(['modinfo', 'pico-io'], capture_output=True).returncode == 0 and
+          not os.path.exists('/etc/modprobe.d/no-pico-io.conf'))
+if not MODULE:
+    del PATTERNS['spi']
+
+
 def nodes(limit=20):
     """Waits for every bus, and returns the name of each one."""
     end = time.monotonic() + limit
@@ -36,7 +43,8 @@ def nodes(limit=20):
         found = {}
         for bus, pattern in PATTERNS.items():
             names = [os.path.basename(path) for path in glob.glob(pattern)]
-            names = [name for name in names if os.path.exists('/dev/' + name)]
+            # Only the driver of dln2 has a node of the ADC, for its buffer
+            names = [name for name in names if bus == 'adc' or os.path.exists('/dev/' + name)]
             if names:
                 found[bus] = names[0]
         if len(found) == len(PATTERNS) or time.monotonic() > end:
@@ -94,13 +102,12 @@ def lengths_that_fail(transfer, lengths):
 
 def check_i2c(found):
     fd = opened(found['i2c'])
-    # The module pico-i2c, if it is installed
+    # From the module pico-io, if it is installed
     adapter = f"/sys/bus/i2c/devices/{found['i2c']}/"
     ours = os.path.exists(adapter + 'bus_frequency')
     with open(adapter + 'name') as file:
         print('  the driver is', file.read().strip())
-    assert ours == (subprocess.run(['modinfo', 'pico-i2c'], capture_output=True).returncode == 0 and
-                    not os.path.exists('/etc/modprobe.d/no-pico-i2c.conf'))
+    assert ours == MODULE
     answers, errors = [], set()
     for address in range(0x08, 0x78):
         try:
@@ -197,19 +204,25 @@ def check_spi(found):
             raise AssertionError(f'{change} was accepted')
 
 
+INPUT, OUTPUT, RISING, FALLING = 1 << 2, 1 << 3, 1 << 4, 1 << 5
+
+
+def gpio_line(chip, offset, flags):
+    # struct gpio_v2_line_request
+    request = bytearray(592)
+    struct.pack_into('I', request, 0, offset)
+    request[256:261] = b'check'
+    struct.pack_into('Q', request, 288, flags)
+    struct.pack_into('I', request, 560, 1)
+    fcntl.ioctl(chip, 0xc250b407, request)
+    return struct.unpack_from('i', request, 588)[0]
+
+
 def check_gpio(found):
-    INPUT, OUTPUT, RISING = 1 << 2, 1 << 3, 1 << 4
     chip = opened(found['gpio'])
 
     def line(offset, flags):
-        # struct gpio_v2_line_request
-        request = bytearray(592)
-        struct.pack_into('I', request, 0, offset)
-        request[256:261] = b'check'
-        struct.pack_into('Q', request, 288, flags)
-        struct.pack_into('I', request, 560, 1)
-        fcntl.ioctl(chip, 0xc250b407, request)
-        return struct.unpack_from('i', request, 588)[0]
+        return gpio_line(chip, offset, flags)
 
     def get(fd):
         return struct.unpack('QQ', fcntl.ioctl(fd, 0xc010b40e, struct.pack('QQ', 0, 1)))[0]
@@ -226,7 +239,6 @@ def check_gpio(found):
     opened.close()
 
     # What Linux makes of 100 pulses at once, and of one that is too short
-    FALLING = 1 << 5
     for name, flags in (('rising', RISING), ('falling', FALLING), ('both', RISING | FALLING)):
         chip = opened(found['gpio'])
         out, into = line(6, OUTPUT), line(7, INPUT | flags)
@@ -260,12 +272,32 @@ def check_adc(found):
     path = f'/sys/bus/iio/devices/{found["adc"]}/'
     values = {}
     for name in sorted(os.listdir(path)):
-        if name.endswith(('_raw', 'scale')):
+        if name.endswith(('_raw', 'scale', 'offset')):
             with open(path + name) as file:
                 values[name] = file.read().strip()
     print(' ', values)
-    assert [values[f'in_voltage{i}_raw'] for i in range(3)] == ['256', '512', '1023']
-    assert 'in_voltage3_raw' not in values
+    if not MODULE:
+        assert [values[f'in_voltage{i}_raw'] for i in range(3)] == ['256', '512', '1023']
+        assert 'in_voltage3_raw' not in values
+        return
+    for name, volts in (('0', 0.825), ('1', 1.65), ('2', 3.299), ('3', 5.0)):
+        read = int(values[f'in_voltage{name}_raw']) * float(values[f'in_voltage{name}_scale']) / 1000
+        assert abs(read - volts) < 0.002, (name, read)
+    degrees = (int(values['in_temp_raw']) + int(values['in_temp_offset'])) * float(values['in_temp_scale']) / 1000
+    assert abs(degrees - 27) < 0.5, degrees
+
+    # A pin that GPIO uses can't be read, and it can again later
+    chip = opened(found['gpio'])
+    line = gpio_line(chip, 26, INPUT)
+    try:
+        with open(path + 'in_voltage0_raw') as file:
+            file.read()
+        assert False, 'GP26 was read while GPIO used it'
+    except OSError as error:
+        assert error.errno == errno.EBUSY
+    os.close(line)
+    with open(path + 'in_voltage0_raw') as file:
+        assert file.read().strip() == '1024'
 
 
 def check_uart(found):
@@ -355,6 +387,8 @@ def main():
             for bus, check in (('i2c', check_i2c), ('spi', check_spi), ('gpio', check_gpio),
                                ('adc', check_adc), ('uart0', check_uart),
                                ('uart1', check_uart_errors)):
+                if bus not in PATTERNS:
+                    continue
                 if bus not in found:
                     print(bus, 'MISSING')
                     continue

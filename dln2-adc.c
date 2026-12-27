@@ -29,6 +29,13 @@
 #define DLN2_ADC_CHANNEL_GET_ALL_VAL    DLN2_ADC_CMD(0x0B)
 #define DLN2_ADC_CHANNEL_SET_CFG        DLN2_ADC_CMD(0x0C)
 #define DLN2_ADC_CONDITION_MET_EV       DLN2_ADC_CMD(0x10)
+// Only for linux/pico-io. It is not from the DLN-2 adapter.
+#define DLN2_ADC_PICO_READ              DLN2_ADC_CMD(0x40)
+
+// The ADC has the pins, a third of the supply of the board in GP29, and the temperature
+#define DLN2_ADC_PICO_SUPPLY            3
+#define DLN2_ADC_PICO_TEMPERATURE       4
+#define DLN2_ADC_PICO_SAMPLES           16
 
 #define DLN2_ADC_EVENT_NONE         0
 #define DLN2_ADC_EVENT_ALWAYS       5
@@ -227,6 +234,44 @@ static bool dln2_adc_channel_set_cfg(struct dln2_slot *slot)
     return true;
 }
 
+// With 12 bits, as the average of several samples
+static bool dln2_adc_pico_read(struct dln2_slot *slot)
+{
+    struct dln2_adc_port_chan *port_chan = dln2_slot_header_data(slot);
+    uint32_t sum = 0;
+
+    DLN2_VERIFY_COMMAND_SIZE(slot, sizeof(*port_chan));
+    uint8_t chan = port_chan->chan;
+    if (port_chan->port)
+        return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
+    if (chan > DLN2_ADC_PICO_TEMPERATURE)
+        return dln2_response_error(slot, DLN2_RES_INVALID_CHANNEL_NUMBER);
+
+    // The pin is only taken while it is read, so that it can be GPIO at any other time
+    if (chan < DLN2_ADC_NUM_CHANNELS) {
+        int res = dln2_pin_request(26 + chan, DLN2_MODULE_ADC);
+        if (res)
+            return dln2_response_error(slot, res);
+    }
+    adc_init();
+    if (chan == DLN2_ADC_PICO_TEMPERATURE)
+        adc_set_temp_sensor_enabled(true);
+    else
+        adc_gpio_init(26 + chan);
+    adc_select_input(chan);
+    // The pull resistor of the pin was just turned off, or the sensor turned on
+    busy_wait_us_32(chan == DLN2_ADC_PICO_TEMPERATURE ? 1000 : 20);
+
+    for (uint i = 0; i < DLN2_ADC_PICO_SAMPLES; i++)
+        sum += adc_read();
+
+    if (chan == DLN2_ADC_PICO_TEMPERATURE)
+        adc_set_temp_sensor_enabled(false);
+    if (chan < DLN2_ADC_NUM_CHANNELS)
+        dln2_pin_free(26 + chan, DLN2_MODULE_ADC);
+    return dln2_response_u16(slot, (sum + DLN2_ADC_PICO_SAMPLES / 2) / DLN2_ADC_PICO_SAMPLES);
+}
+
 bool dln2_handle_adc(struct dln2_slot *slot)
 {
     struct dln2_header *hdr = dln2_slot_header(slot);
@@ -257,6 +302,8 @@ bool dln2_handle_adc(struct dln2_slot *slot)
         return dln2_adc_channel_get_all_val(slot);
     case DLN2_ADC_CHANNEL_SET_CFG:
         return dln2_adc_channel_set_cfg(slot);
+    case DLN2_ADC_PICO_READ:
+        return dln2_adc_pico_read(slot);
     default:
         LOG1("ADC command not supported: 0x%04x\n", hdr->id);
         return dln2_response_error(slot, DLN2_RES_COMMAND_NOT_SUPPORTED);

@@ -66,6 +66,7 @@ void adc_init(void);
 void adc_gpio_init(uint pin);
 void adc_select_input(uint input);
 uint16_t adc_read(void);
+static inline void adc_set_temp_sensor_enabled(bool enabled) { (void)enabled; }
 static inline void sleep_us(uint64_t us) { (void)us; }
 void gpio_put(uint pin, bool value);
 

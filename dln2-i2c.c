@@ -30,7 +30,7 @@ static uint32_t dln2_i2c_hz;
 #define DLN2_I2C_DISABLE                DLN2_I2C_CMD(0x02)
 #define DLN2_I2C_WRITE                  DLN2_I2C_CMD(0x06)
 #define DLN2_I2C_READ                   DLN2_I2C_CMD(0x07)
-// Only for linux/pico-i2c. They are not from the DLN-2 adapter.
+// Only for linux/pico-io. They are not from the DLN-2 adapter.
 #define DLN2_I2C_PICO_FREQUENCY         DLN2_I2C_CMD(0x40)
 #define DLN2_I2C_PICO_TRANSFER          DLN2_I2C_CMD(0x41)
 

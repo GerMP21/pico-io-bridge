@@ -70,7 +70,8 @@ static uint adc_input;
 void adc_init(void) {}
 void adc_gpio_init(uint pin) { (void)pin; }
 void adc_select_input(uint input) { adc_input = input; }
-uint16_t adc_read(void) { return (uint16_t[]){ 1024, 2048, 4095 }[adc_input % 3]; }
+// The last two are 5 V and 27 °C
+uint16_t adc_read(void) { return (uint16_t[]){ 1024, 2048, 4095, 2069, 876 }[adc_input % 5]; }
 bool add_repeating_timer_us(int64_t us, repeating_timer_callback_t callback, void *data, repeating_timer_t *timer)
 {
     (void)us; (void)callback; (void)data; (void)timer;

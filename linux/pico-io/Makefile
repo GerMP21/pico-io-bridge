@@ -1,11 +1,17 @@
 # SPDX-License-Identifier: GPL-2.0-only OR MIT
-obj-m := pico-spi.o
+obj-m := pico-io.o
+pico-io-y := core.o i2c.o adc.o spi.o
 KERNEL ?= $(shell uname -r)
 KDIR ?= /lib/modules/$(KERNEL)/build
 
 # A module needs the same compiler as its kernel
 ifneq ($(shell grep -s '^CONFIG_CC_IS_CLANG=y' $(KDIR)/.config),)
 export LLVM ?= 1
+endif
+
+# Linux 7.0 moved it from the platform devices to all of them, and distributions can have copied that
+ifneq ($(shell grep -s 'const char \*driver_override;' $(srctree)/include/linux/platform_device.h),)
+ccflags-y += -DPLATFORM_DRIVER_OVERRIDE
 endif
 
 all:

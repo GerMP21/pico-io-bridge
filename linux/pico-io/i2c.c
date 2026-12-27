@@ -4,19 +4,14 @@
  *
  * The driver i2c-dln2 has a fixed clock, and releases the bus between a write and a read, because it sends
  * them one by one. This one sends them together, in a command that only this board has, and lets the clock
- * be changed in the file bus_frequency of the adapter. It takes the place of i2c-dln2 only in this board.
+ * be changed in the file bus_frequency of the adapter.
  */
 #include <linux/device.h>
 #include <linux/i2c.h>
-#include <linux/mfd/dln2.h>
 #include <linux/module.h>
 #include <linux/platform_device.h>
-#include <linux/usb.h>
-
-#define PICO_VENDOR	0x1d50
-#define PICO_PRODUCT	0x6170
-/* The first version with these commands */
-#define PICO_VERSION	0x0014
+#include <linux/mfd/dln2.h>
+#include "pico-io.h"
 
 #define PICO_I2C_CMD(cmd)	DLN2_CMD(cmd, 0x03)
 #define PICO_I2C_ENABLE		PICO_I2C_CMD(0x01)
@@ -211,92 +206,7 @@ static int pico_i2c_probe(struct platform_device *pdev)
 	return devm_i2c_add_adapter(dev, &pico->adapter);
 }
 
-static struct platform_driver pico_i2c_driver = {
+struct platform_driver pico_i2c_driver = {
 	.probe = pico_i2c_probe,
 	.driver.name = "pico-i2c",
 };
-
-static bool is_pico_i2c(struct device *dev)
-{
-	struct usb_device *usb;
-
-	/* The functions of dln2 are children of a USB interface */
-	if (strcmp(to_platform_device(dev)->name, "dln2-i2c") || !dev->parent || !dev->parent->type ||
-	    strcmp(dev->parent->type->name ?: "", "usb_interface"))
-		return false;
-
-	usb = interface_to_usbdev(to_usb_interface(dev->parent));
-	return le16_to_cpu(usb->descriptor.idVendor) == PICO_VENDOR &&
-	       le16_to_cpu(usb->descriptor.idProduct) == PICO_PRODUCT &&
-	       le16_to_cpu(usb->descriptor.bcdDevice) >= PICO_VERSION;
-}
-
-/* Which driver the device is for. Any, with an empty name. */
-static int set_override(struct device *dev, const char *name)
-{
-#ifdef PLATFORM_DRIVER_OVERRIDE
-	return driver_set_override(dev, &to_platform_device(dev)->driver_override, name, strlen(name));
-#else
-	return device_set_driver_override(dev, name);
-#endif
-}
-
-static int notify(struct notifier_block *nb, unsigned long action, void *data)
-{
-	struct device *dev = data;
-
-	/* Before Linux looks for its driver */
-	if (action == BUS_NOTIFY_ADD_DEVICE && is_pico_i2c(dev) &&
-	    set_override(dev, pico_i2c_driver.driver.name))
-		dev_warn(dev, "i2c-dln2 keeps the bus\n");
-	return NOTIFY_DONE;
-}
-
-static struct notifier_block notifier = { .notifier_call = notify };
-
-/* Boards that were already connected, probably with i2c-dln2 */
-static int take(struct device *dev, void *unused)
-{
-	if (is_pico_i2c(dev) && dev->driver != &pico_i2c_driver.driver &&
-	    !set_override(dev, pico_i2c_driver.driver.name)) {
-		device_release_driver(dev);
-		if (device_attach(dev) < 0)
-			dev_warn(dev, "the bus could not be taken\n");
-	}
-	return 0;
-}
-
-static int give_back(struct device *dev, void *unused)
-{
-	if (is_pico_i2c(dev) && !set_override(dev, "") && device_attach(dev) < 0)
-		dev_warn(dev, "the bus could not be given back\n");
-	return 0;
-}
-
-static int __init pico_i2c_init(void)
-{
-	int ret = platform_driver_register(&pico_i2c_driver);
-
-	if (ret)
-		return ret;
-	ret = bus_register_notifier(&platform_bus_type, &notifier);
-	if (ret) {
-		platform_driver_unregister(&pico_i2c_driver);
-		return ret;
-	}
-	bus_for_each_dev(&platform_bus_type, NULL, NULL, take);
-	return 0;
-}
-
-static void __exit pico_i2c_exit(void)
-{
-	bus_unregister_notifier(&platform_bus_type, &notifier);
-	platform_driver_unregister(&pico_i2c_driver);
-	bus_for_each_dev(&platform_bus_type, NULL, NULL, give_back);
-}
-
-module_init(pico_i2c_init);
-module_exit(pico_i2c_exit);
-
-MODULE_DESCRIPTION("I2C bus of the Pico USB I/O Board");
-MODULE_LICENSE("Dual MIT/GPL");

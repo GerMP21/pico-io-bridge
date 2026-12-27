@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
 /*
- * The I2C commands of linux/pico-i2c in the compiled firmware, with the I2C peripheral of the simulated
- * RP2040. Each byte takes what the registers of the clock say. There is a memory of 256 bytes at 0x50.
+ * The commands of linux/pico-io in the compiled firmware, with the I2C and the ADC of the simulated RP2040.
+ * Each byte of I2C takes what the registers of the clock say. There is a memory of 256 bytes at 0x50.
  */
 import { Pico, check, finish } from './sim.mjs';
 
@@ -38,6 +38,7 @@ i2c.onWriteByte = (byte) => {
 i2c.onReadByte = () => after(9, () => i2c.completeRead(memory[register++ & 255]));
 
 const command = (id, ...data) => pico.dln2(3, 0x300 | id, data);
+const adcCommand = (id, ...data) => pico.dln2(5, 0x600 | id, data);
 const write = (...data) => [data.length & 255, data.length >> 8, ...data];
 const read = (length) => [length & 255, (length >> 8) | 0x80];
 
@@ -99,5 +100,16 @@ holds = false;
 Object.assign(i2c, { state: 0, busy: false, stop: false, pendingRestart: false });
 i2c.txFIFO.reset();
 works();
+
+const { adc } = pico.mcu;
+adc.channelValues = [0, 1234, 4095, 2069, 876];
+for (const [channel, value] of adc.channelValues.entries()) {
+  const { result, data } = adcCommand(0x40, 0, channel);
+  check(`ADC ${channel}`, result === 0 && Buffer.from(data).readUInt16LE() === value, JSON.stringify(data));
+}
+let sample = 0;
+adc.onADCRead = (channel) => { adc.currentChannel = channel; adc.sampleAlarm.schedule(2000); adc.channelValues[0] = 1000 + (sample++ % 2) * 10; };
+check('ADC averages', Buffer.from(adcCommand(0x40, 0, 0).data).readUInt16LE() === 1005 && sample === 16, sample);
+check('ADC without that channel', adcCommand(0x40, 0, 5).result > 0x80);
 
 finish();

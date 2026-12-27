@@ -14,9 +14,7 @@ bcd=$(sed -nE 's/^#define FIRMWARE_VERSION 0x([0-9]{4})$/\1/p' version.h)
 [[ $bcd =~ ^[0-9]{4}$ ]] || fail "the version was not found"
 version="$((10#${bcd:0:2})).${bcd:2:2}"
 
-for module in pico-spi pico-i2c; do
-    grep -qx "PACKAGE_VERSION=\"$version\"" "linux/$module/dkms.conf" || fail "$module/dkms.conf doesn't have version $version"
-done
+grep -qx "PACKAGE_VERSION=\"$version\"" linux/pico-io/dkms.conf || fail "dkms.conf doesn't have version $version"
 notes=$(awk -v title="## $version" '/^## /{found = $0 == title; next} found' CHANGELOG.md)
 [ -n "$notes" ] || fail "CHANGELOG.md has no version $version"
 
@@ -35,10 +33,8 @@ cp "$BUILD_DIR/dln2.uf2" "dist/$name.uf2"
 cp "$BUILD_DIR/dln2-rs485.uf2" "dist/$name-rs485.uf2"
 cp "$BUILD_DIR/pico-logic.uf2" "dist/$name-logic.uf2"
 cp linux/60-pico-usb-io-board.rules dist/
-for module in pico-spi pico-i2c; do
-    tar -czf "dist/$module-$version.tar.gz" --owner=0 --group=0 --transform "s,^linux/$module,$module-$version," \
-        "linux/$module/"{"$module.c",Makefile,dkms.conf}
-done
+tar -czf "dist/pico-io-$version.tar.gz" --owner=0 --group=0 --transform "s,^linux/pico-io,pico-io-$version," \
+    linux/pico-io/{{core,i2c,adc,spi}.c,pico-io.h,Makefile,dkms.conf}
 (cd dist && sha256sum -- * > SHA256SUMS)
 echo "$notes" > dist-notes.md
 ls -l dist

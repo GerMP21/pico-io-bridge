@@ -8,7 +8,8 @@ Not released yet, nor tried on a real Pico.
 
 - **UART:** framing errors, parity errors, overruns and received breaks are reported to Linux, which counts them.
 - **Logic analyzer:** another firmware, `pico-logic.uf2`, with 16 channels and up to 100 MHz, for `sigrok-cli` and PulseView.
-- **I2C:** `linux/pico-i2c`, an optional kernel module that allows clocks from 50 kHz to 1 MHz, keeps the bus between a write and a read, and has a different error for each problem.
+- **I2C:** clocks from 50 kHz to 1 MHz, a repeated start between a write and a read, and a different error for each problem. It needs the kernel module.
+- **ADC:** 12 bits, the right scale, the temperature of the chip and the supply of the board. It needs the kernel module.
 - **RS-485:** a second firmware, `dln2-rs485.uf2`, controls the direction of a transceiver in each serial port.
 
 ### Fixed
@@ -18,6 +19,7 @@ Not released yet, nor tried on a real Pico.
 
 ### Changed
 
+- **Linux:** the kernel module `linux/pico-spi` is now `linux/pico-io`, which does more. Remove the old one.
 - **Linux:** the udev rules tell ModemManager to ignore the serial ports, so that it doesn't send bytes to the circuit.
 - **UART:** RX has a pull-up resistor, so a port with nothing connected doesn't receive an endless break.
 - **UART:** a received break is no longer also a zero sent by the board, because Linux adds it.
