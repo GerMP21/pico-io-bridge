@@ -1,6 +1,6 @@
 # Using the board from another program
 
-What a program needs to know to offer this board as a bridge. It was written for [Interpres](https://github.com/GerMP21/Interpres-Glossa), but it is only about Linux.
+What a program needs to know to offer this board as a bridge. **Read [Functions](README.md#functions) first**, which explains what the board does, its pins and how each function is used. This has the details. It was written for [Interpres](https://github.com/GerMP21/Interpres-Glossa), but it is only about Linux.
 
 **It hasn't been checked with a real Pico.** "Seen" means that it was seen with the drivers of Linux 7.0 and the [emulator](tests/host/README.md). "Read" means that it was read in the firmware or in the drivers of Linux 6.8.
 
@@ -19,10 +19,10 @@ What a program needs to know to offer this board as a bridge. It was written for
 | UART | Nothing |
 | I2C, GPIO, ADC | `linux/60-pico-usb-io-board.rules` in `/etc/udev/rules.d`, or in `/usr/lib/udev/rules.d` for a package |
 | SPI | The same, and the module `linux/pico-io` |
-| I2C with another clock or a repeated start, and ADC with 12 bits | The same as SPI |
+| I2C with another clock or a repeated start, ADC with 12 bits, and GPIO with every edge, pull resistors and debouncing | The same as SPI |
 
 - **The rule** gives the board to the driver `dln2`, which only knows the identifier of another adapter, also in Linux 7.0.
-- **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It also takes the place of `i2c-dln2` and `dln2-adc` in this board, and of no other one. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-io`. It uses clang if the kernel was built with it.
+- **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It also takes the place of `i2c-dln2`, `dln2-adc` and `gpio-dln2` in this board, and of no other one. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-io`. It uses clang if the kernel was built with it.
 - **Permissions** are not in the rule. The program that uses the nodes must give them to its group.
 
 ## Buses
@@ -68,6 +68,7 @@ With it:
 
 - **All the messages of an `I2C_RDWR` go together**, with a repeated start in between. They must be for one address. They can read 256 bytes in total, and what they write plus 2 bytes for each message can't be more than 263. Anything else gives `EOPNOTSUPP`.
 - **The errors are different:** `ENXIO` if nobody answers at the address, `EIO` if the device refuses a byte, `ETIMEDOUT` if something holds the bus, and `EAGAIN` if another master won it.
+- **Writes without data are refused** (`I2C_FUNC_SMBUS_QUICK` isn't announced), so look for devices with a read of one byte.
 - **The clock** is in the file `bus_frequency` of the adapter, in Hz. It can be read by anybody, and written by root. The board rounds it, and reading it gives the real one.
 
 Always:
@@ -129,7 +130,7 @@ The file `name` says which driver it has: `dln2-adc`, or `pico-adc` with the mod
 
 It is the last serial port, `:1.9/tty/ttyACM*`, and works while everything else does. **It isn't a serial port of the circuit, so don't offer it as one.** The file `interface` of `:1.9` says `Logic analyzer`. It watches GP0 to GP15 without taking them, so it can also show the I2C and the serial ports of the board.
 
-- `sigrok-cli` 0.7.2 uses it with `--driver ols:conn=/dev/ttyACM0`. Seen with captures of up to 200,000 samples at 100 MHz and 100,000 with 16 channels, where every sample was right.
+- `sigrok-cli` 0.7.2 uses it with `--driver ols:conn=/dev/ttyACM4`, where that is the port `:1.9`. Seen with captures of up to 200,000 samples at 100 MHz and 100,000 with 16 channels, where every sample was right.
 - The names of the channels are `0` to `15`, without a `D`.
 - `--show` announces rates up to 200 MHz, triggers and compression, because the driver says it for every analyzer. **Don't offer them:** the board doesn't answer, and `sigrok-cli` waits forever. It does the same if the board lost samples, so every capture needs a time limit: the duration of the capture, and 5 seconds more.
 - Offer only rates that divide 100 MHz exactly. The driver rounds the others and only says it with `-l 3`.
@@ -153,14 +154,16 @@ Bridge {
         max_transfer: 4096,
         max_segment: 4096,
     }),
-    no_answer: Some(Errno::REMOTEIO),
-    no_answer_is_ambiguous: true,
+    no_answer: Some(Errno::NXIO),
+    no_answer_is_ambiguous: false,
 },
 ```
 
+It is for the board with the module, which SPI needs anyway. Without it, `no_answer` is `Errno::REMOTEIO`, and `no_answer_is_ambiguous` is `true`.
+
 This compiles nowhere yet. What that table can't express, and must be decided there:
 
-1. `max_write_before_read` is described as "without releasing the bus", which this board can't do. It needs another limit shown to the user.
+1. `max_write_before_read` is described as "without releasing the bus", which this board can't do without the module. The clock is the initial one, and with the module `bus_frequency` can change it.
 2. The notes of `adc.rs` are about the MCP2221. Without a declared reference it will show no volts.
 3. The direction of RS-485 depends on the firmware, which only the product name tells.
 4. This is the first bridge that announces edges, which `gpio.rs` says that none can. The label of the chip says if all of them arrive.
