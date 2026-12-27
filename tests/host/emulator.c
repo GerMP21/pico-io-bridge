@@ -13,6 +13,7 @@
  *          errors, 600 with parity errors, and 1200 with overruns.
  *   ADC    0.825 V, 1.65 V and 3.3 V in GP26, GP27 and GP28
  */
+#include <time.h>
 #include "tusb.h"
 #include "usbip.h"
 #include "pico/stdlib.h"
@@ -27,40 +28,74 @@
 /********************************************************************************************
  * The circuit
  */
-static struct { bool out, value; uint32_t irqs; } pins[32];
+static struct { bool out, value, up; uint32_t irqs; } pins[32];
 static gpio_irq_callback_t gpio_callback;
 
 bool gpio_get(uint pin)
 {
-    if (pin == 3 && !pins[3].out)
-        pin = 2;
-    return pins[pin].out && pins[pin].value;    // the pull down decides if nobody drives it
+    uint other = pin == 2 ? 3 : pin == 3 ? 2 : pin;
+
+    if (pins[pin].out)
+        return pins[pin].value;
+    if (pins[other].out)
+        return pins[other].value;
+    return pins[pin].up || pins[other].up;      // nobody drives it, so a resistor decides
+}
+uint32_t gpio_get_all(void)
+{
+    uint32_t all = 0;
+    for (uint pin = 0; pin < 30; pin++)
+        all |= (uint32_t)gpio_get(pin) << pin;
+    return all;
 }
 bool gpio_get_out_level(uint pin) { return pins[pin].value; }
 bool gpio_get_dir(uint pin) { return pins[pin].out; }
-static void change_pin(uint pin, bool out, bool value)
+static void interrupt(uint pin, uint32_t edges)
+{
+    if (pins[pin].irqs & edges)
+        gpio_callback(pin, pins[pin].irqs & edges);
+}
+static void change_pin_and_pull(uint pin, bool out, bool value, bool up)
 {
     bool before = gpio_get(3);
     bool trigger = pins[6].out && pins[6].value;
     pins[pin].out = out;
     pins[pin].value = value;
-    if (pins[7].irqs) {
-        if (pin == 6 && !trigger && out && value) {
-            for (int i = 0; i < 200; i++)
-                gpio_callback(7, i % 2 ? GPIO_IRQ_EDGE_FALL : GPIO_IRQ_EDGE_RISE);
-        } else if (pin == 6 && trigger) {
-            gpio_callback(7, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
-        }
+    pins[pin].up = up;
+    if (pin == 6 && !trigger && out && value) {
+        for (int i = 0; i < 200; i++)
+            interrupt(7, i % 2 ? GPIO_IRQ_EDGE_FALL : GPIO_IRQ_EDGE_RISE);
+    } else if (pin == 6 && trigger) {
+        interrupt(7, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
     }
     uint32_t edge = gpio_get(3) ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL;
-    if (gpio_get(3) != before && (pins[3].irqs & edge))
-        gpio_callback(3, edge);
+    if (gpio_get(3) != before)
+        interrupt(3, edge);
 }
+static void change_pin(uint pin, bool out, bool value) { change_pin_and_pull(pin, out, value, pins[pin].up); }
 void gpio_put(uint pin, bool value) { change_pin(pin, pins[pin].out, value); }
 void gpio_set_dir(uint pin, bool out) { change_pin(pin, out, pins[pin].value); }
 void gpio_init(uint pin) { change_pin(pin, false, false); }
 void gpio_deinit(uint pin) { change_pin(pin, false, false); }
-void gpio_pull_down(uint pin) { (void)pin; }
+void gpio_set_pulls(uint pin, bool up, bool down)
+{
+    (void)down;
+    change_pin_and_pull(pin, pins[pin].out, pins[pin].value, up);
+}
+void gpio_pull_down(uint pin) { gpio_set_pulls(pin, false, true); }
+void gpio_put_masked(uint32_t mask, uint32_t values)
+{
+    for (uint pin = 0; pin < 30; pin++) {
+        if (mask >> pin & 1)
+            gpio_put(pin, values >> pin & 1);
+    }
+}
+uint32_t time_us_32(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000000ull + now.tv_nsec / 1000;
+}
 void gpio_set_function(uint pin, int func) { (void)pin; (void)func; }
 enum gpio_function gpio_get_function(uint pin) { (void)pin; return GPIO_FUNC_XIP; }
 void gpio_set_irq_callback(gpio_irq_callback_t callback) { gpio_callback = callback; }

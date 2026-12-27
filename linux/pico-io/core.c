@@ -23,6 +23,7 @@ static const struct {
 } functions[] = {
 	{ "dln2-i2c", &pico_i2c_driver },
 	{ "dln2-adc", &pico_adc_driver },
+	{ "dln2-gpio", &pico_gpio_driver },
 };
 
 bool pico_is_function(struct device *dev, const char *name)

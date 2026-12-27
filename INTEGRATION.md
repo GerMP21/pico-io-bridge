@@ -80,12 +80,29 @@ Always:
 - GP4, GP5 and GP17 belong to I2C and SPI while the driver is loaded.
 - **GP16, GP18 and GP19 are free while SPI is idle**, because the driver turns it off after a moment. A program that takes them as GPIO makes SPI fail. Don't offer them as GPIO if SPI is offered.
 - GP0, GP1, GP8, GP9 and GP12 to GP15 are free until their serial port is opened for the first time. Then they stay taken until the board is disconnected. If GPIO took them before, the serial port opens but moves nothing, because USB has no way to say it.
-- Inputs have a pull-down resistor.
-- **Edges are announced by the board**, with interrupts, and it keeps up to 1024 while the computer is busy. A pulse of any length that the Pico notices is announced. **But Linux loses some, and doesn't say it:**
+- Inputs have a pull-down resistor unless the program asks for something else.
+
+The `label` of the chip says which driver it has: `dln2`, or `pico-gpio` with the module.
+
+With `pico-gpio`:
+
+- **Every edge arrives, in order and with its own direction.** Of 100 pulses sent at once, the 200 edges were seen. In the simulator, 1000 edges with 10 µs between them were too. Pulses that are closer than the Pico can attend, a few microseconds, can still be missed. One that is alone can be as short as 0.1 µs.
+- **Ask for room for the events**, with `event_buffer_size`. Linux only keeps 16 for each line by default, and forgets the oldest ones. `line_seqno` has a gap when that happens. The most is 1024.
+- If the board had no room, the kernel log says `some edges were lost`. It keeps 1024, and the driver as many more.
+- **The time of each event is when it reached the computer, not when it happened.** Linux writes it, and a driver can't change it. For exact times, use the logic analyzer.
+- **Pull resistors** work: `BIAS_PULL_UP`, `BIAS_PULL_DOWN` and `BIAS_DISABLED`. They are of about 50 kΩ, too weak for I2C.
+- **Open drain and open source** work, and reading the line gives its real level, so it can be seen if another device holds it.
+- **The board debounces** with the period that the program asks. An edge is announced when the line has been quiet for that time.
+- Several lines of one request change at the same instant.
+- A line in use by another bus gives `EBUSY`. The lines have names, `GP0` to `GP28`.
+
+With `dln2`:
+
+- A line in use by another bus gives `EREMOTEIO`. Pull resistors are ignored without an error, and debouncing gives `EREMOTEIO`.
+- **Linux loses edges, and doesn't say it:**
   - Asking for **one edge**, rising or falling: the direction is always right, but events that arrive before Linux finishes with the previous one are joined. Of 100 pulses sent at once, between 66 and 99 were seen.
   - Asking for **both edges**: Linux ignores which one the board announced, and reads the line again to decide it. **The direction can be wrong when the line changes fast**, and more are joined: of those 200 edges, 7 or 8 were seen, and many had the wrong direction.
-  - The time of each event is when it reached the computer, not when it happened.
-  - So use it for buttons and slow signals. Don't present it as a count or a measure of pulses. The fastest reliable rate is unmeasured.
+  - So use it for buttons and slow signals. Don't present it as a count of pulses.
 
 ### ADC
 
@@ -146,7 +163,7 @@ This compiles nowhere yet. What that table can't express, and must be decided th
 1. `max_write_before_read` is described as "without releasing the bus", which this board can't do. It needs another limit shown to the user.
 2. The notes of `adc.rs` are about the MCP2221. Without a declared reference it will show no volts.
 3. The direction of RS-485 depends on the firmware, which only the product name tells.
-4. This is the first bridge that announces edges, which `gpio.rs` says that none can. It must tell the user the limits of above.
+4. This is the first bridge that announces edges, which `gpio.rs` says that none can. The label of the chip says if all of them arrive.
 5. GP16, GP18 and GP19 must not be offered as GPIO.
 6. A `bcdDevice` older than `0014` must be refused.
 7. `logic.rs` always uses the driver `fx2lafw` and the USB address. The analyzer needs `ols` and the serial port `:1.9`, which must not appear as a UART.

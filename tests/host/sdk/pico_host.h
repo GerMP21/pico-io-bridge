@@ -44,6 +44,10 @@ bool gpio_get(uint pin);
 bool gpio_get_out_level(uint pin);
 bool gpio_get_dir(uint pin);
 void gpio_pull_down(uint pin);
+void gpio_set_pulls(uint pin, bool up, bool down);
+uint32_t gpio_get_all(void);
+void gpio_put_masked(uint32_t mask, uint32_t values);
+uint32_t time_us_32(void);
 static inline void gpio_pull_up(uint pin) { (void)pin; }
 static inline void busy_wait_us_32(uint32_t us) { (void)us; }
 void gpio_set_function(uint pin, int func);

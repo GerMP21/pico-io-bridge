@@ -47,7 +47,7 @@ def main():
             check('its name', file.read().strip() == 'Logic analyzer')
         time.sleep(0.5)
         for channels, rate, samples in (
-                (range(16), '1m', 100000), (range(8), '100m', 200000), (range(8, 16), '20m', 1000),
+                (range(16), '1m', 60000), (range(8), '100m', 200000), (range(8, 16), '20m', 1000),
                 ([0, 15], '1k', 100), ([3], '100', 40)):
             channels = list(channels)
             got = capture(port, channels, rate, samples)

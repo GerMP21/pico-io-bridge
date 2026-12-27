@@ -22,7 +22,7 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 | UART | TX GP12, RX GP13 | The same. It is made with the PIO |
 | UART | TX GP14, RX GP15 | The same |
 | ADC | GP26, GP27, GP28 | 10 bits, or 12 with the kernel module. 0 to 3.3 V |
-| GPIO | Any other from GP0 to GP22, and the LED in GP25 as an output | |
+| GPIO | Any other from GP0 to GP22, and the LED in GP25 as an output | With the kernel module: every edge, pull resistors and debouncing |
 | [Logic analyzer](#logic-analyzer) | GP0 to GP15, whatever they are doing | 16 channels, up to 100 MHz |
 
 **All the pins are 3.3 V. 5 V destroys them.**
@@ -121,8 +121,9 @@ The firmware goes in the Pico, and this goes in the computer. Both are done only
 | SPI | The udev rule and the ```pico-io``` module |
 | I2C faster than 100 kHz, or with a repeated start | The same |
 | ADC with 12 bits, the temperature of the chip, and the supply of the board | The same |
+| Every GPIO edge, pull resistors and debouncing | The same |
 
-The rule is needed because the ```dln2``` driver of Linux doesn't know this board. The ```pico-io``` module has what the drivers of Linux can't do: they create the SPI controller but no device for it, have a fixed I2C clock and release the bus between a write and a read, and read the ADC with 10 bits. It only changes this board.
+The rule is needed because the ```dln2``` driver of Linux doesn't know this board. The ```pico-io``` module has what the drivers of Linux can't do: they create the SPI controller but no device for it, have a fixed I2C clock and release the bus between a write and a read, read the ADC with 10 bits, and lose GPIO edges. It only changes this board.
 
 **1. Check that the kernel has the drivers.** This must show five paths. The bus of a missing one will not work:
 ```
@@ -158,6 +159,11 @@ $ echo 400000 | sudo tee /sys/bus/i2c/devices/i2c-7/bus_frequency
 Most devices only go up to 400 kHz, and need stronger pull-up resistors than at 100 kHz, such as 2.2 kΩ. To set it always, write a rule in ```/etc/udev/rules.d/61-pico-i2c.rules```:
 ```
 ACTION=="add", SUBSYSTEM=="i2c", ATTR{name}=="pico-i2c-*", ATTR{bus_frequency}="400000"
+```
+
+**GPIO**, with the module, doesn't lose fast edges, and has pull resistors, open drain and debouncing. For example, for a button between GP20 and GND, with libgpiod 2:
+```
+$ gpiomon --bias pull-up --debounce-period 5ms GP20
 ```
 
 **The ADC**, with the module, has these files in its directory of ```/sys/bus/iio/devices```:

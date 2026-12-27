@@ -35,8 +35,8 @@ $ ./build.sh
 $ tests/sim/run.sh
 ```
 
-Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the I2C and ADC commands of `linux/pico-io`, the logic analyzer with its PIO and DMA, and the serial ports made with the PIO, against a UART with its own clock. It needs Node.js.
+Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the I2C, ADC and GPIO commands of `linux/pico-io`, GPIO interrupts, the logic analyzer with its PIO and DMA, and the serial ports made with the PIO, against a UART with its own clock. It needs Node.js.
 
 ## What none of them proves
 
-Electricity, the real clocks, and the real timing. The hardware of the RP2040 is only proved as the simulator imitates it, and SPI, the first two serial ports and GPIO not even that. The Python tests in `tests` need a real Pico.
+Electricity, the real clocks, and the real timing. The hardware of the RP2040 is only proved as the simulator imitates it, and SPI and the first two serial ports not even that. The Python tests in `tests` need a real Pico.

@@ -207,18 +207,126 @@ def check_spi(found):
             raise AssertionError(f'{change} was accepted')
 
 
-INPUT, OUTPUT, RISING, FALLING = 1 << 2, 1 << 3, 1 << 4, 1 << 5
+ACTIVE_LOW, INPUT, OUTPUT, RISING, FALLING = 1 << 1, 1 << 2, 1 << 3, 1 << 4, 1 << 5
+OPEN_DRAIN, PULL_UP, PULL_DOWN = 1 << 6, 1 << 8, 1 << 9
 
 
-def gpio_line(chip, offset, flags):
+def gpio_line(chip, offset, flags, debounce_us=0):
+    """Takes a line, or several, and returns the file of the request."""
+    offsets = offset if isinstance(offset, (list, tuple)) else [offset]
     # struct gpio_v2_line_request
     request = bytearray(592)
-    struct.pack_into('I', request, 0, offset)
+    struct.pack_into(f'{len(offsets)}I', request, 0, *offsets)
     request[256:261] = b'check'
     struct.pack_into('Q', request, 288, flags)
-    struct.pack_into('I', request, 560, 1)
+    if debounce_us:
+        struct.pack_into('I', request, 296, 1)
+        struct.pack_into('IIIIQ', request, 320, 3, 0, debounce_us, 0, 1)
+    # Linux only keeps 16 events by default
+    struct.pack_into('II', request, 560, len(offsets), 1024)
     fcntl.ioctl(chip, 0xc250b407, request)
     return struct.unpack_from('i', request, 588)[0]
+
+
+def gpio_set(fd, value, mask=1):
+    fcntl.ioctl(fd, 0xc010b40f, struct.pack('QQ', value, mask))
+
+
+def gpio_get(fd, mask=1):
+    return struct.unpack('QQ', fcntl.ioctl(fd, 0xc010b40e, struct.pack('QQ', 0, mask)))[0]
+
+
+def gpio_events(fd, seconds=0.15):
+    """The events until none arrives in that time: the nanosecond, 1 or 2 for rising or falling, and three numbers"""
+    os.set_blocking(fd, False)
+    events, end = [], time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            data = os.read(fd, 48 * 256)
+            events += [struct.unpack_from('QIIII', data, i) for i in range(0, len(data), 48)]
+            end = time.monotonic() + seconds
+        except BlockingIOError:
+            time.sleep(0.001)
+    return events
+
+
+def check_gpio_module(found):
+    """What only the driver of pico-io can do"""
+    chip = opened(found['gpio'])
+
+    # Every edge, with its direction, in order
+    for flags, pulses, short in ((RISING, [1] * 100, [1]), (FALLING, [2] * 100, [2]), (RISING | FALLING, [1, 2] * 100, [1, 2])):
+        out, into = gpio_line(chip, 6, OUTPUT), gpio_line(chip, 7, INPUT | flags)
+        for value, expected in ((1, pulses), (0, short)):
+            gpio_set(out, value)
+            events = gpio_events(into)
+            assert [event[1] for event in events] == expected, f'{len(events)} events of {len(expected)}'
+        assert [event[4] for event in events][-1] == len(pulses) + len(short)
+        # Inverted, the directions too
+        os.close(into)
+        into = gpio_line(chip, 7, INPUT | flags | ACTIVE_LOW)
+        gpio_set(out, 1)
+        # Which are the edges of the other direction, when it is only one
+        assert [event[1] for event in gpio_events(into)] == ([2, 1] * 100 if len(pulses) == 200 else pulses)
+        os.close(into)
+        os.close(out)
+    print('  every edge arrived')
+
+    # Nobody drives the line, so the resistor decides
+    for flags, level in ((PULL_UP, 1), (PULL_DOWN, 0), (0, 0)):
+        into = gpio_line(chip, 3, INPUT | flags)
+        assert gpio_get(into) == level, flags
+        os.close(into)
+
+    # Open drain: nobody drives a 1, and the other side can make it a 0
+    drain, other = gpio_line(chip, 2, OUTPUT | OPEN_DRAIN), gpio_line(chip, 3, INPUT | PULL_UP)
+    for value in (1, 0, 1):
+        gpio_set(drain, value)
+        assert gpio_get(other) == gpio_get(drain) == value
+    os.close(other)
+    other = gpio_line(chip, 3, OUTPUT)
+    gpio_set(other, 0)
+    assert gpio_get(drain) == 0
+    os.close(other)
+    os.close(drain)
+
+    # The board waits until the line is quiet
+    out = gpio_line(chip, 6, OUTPUT)
+    into = gpio_line(chip, 7, INPUT | RISING | FALLING, 20000)
+    gpio_set(out, 1)
+    assert not gpio_events(into, 0.2), '100 pulses are not a change'
+    os.close(into)
+    os.close(out)
+    out, into = gpio_line(chip, 2, OUTPUT), gpio_line(chip, 3, INPUT | RISING | FALLING, 50000)
+    for value in (1, 0, 1, 0, 1):
+        gpio_set(out, value)
+        last = time.monotonic_ns()
+    events = gpio_events(into)
+    assert [event[1] for event in events] == [1] and events[0][0] - last > 45e6, events
+    gpio_set(out, 0)
+    assert [event[1] for event in gpio_events(into)] == [2]
+    os.close(into)
+    os.close(out)
+
+    lines = gpio_line(chip, [10, 11, 20], OUTPUT)
+    for value in (0b101, 0b010, 0b111, 0):
+        gpio_set(lines, value, 0b111)
+        assert gpio_get(lines, 0b111) == value
+    gpio_set(lines, 0b111, 0b010)
+    assert gpio_get(lines, 0b111) == 0b010
+    os.close(lines)
+
+    try:
+        gpio_line(chip, 4, INPUT)
+        assert False, 'GP4 belongs to I2C'
+    except OSError as error:
+        assert error.errno == errno.EBUSY, error
+    # struct gpio_v2_line_info
+    info = bytearray(256)
+    struct.pack_into('I', info, 64, 7)
+    fcntl.ioctl(chip, 0xc100b405, info)
+    assert info[:4] == b'GP7\0', info[:32]
+    opened.close()
 
 
 def check_gpio(found):
@@ -269,6 +377,9 @@ def check_gpio(found):
     print('  lines that are not available:', refused)
     # I2C, the chip select, and the ones that the Pico uses itself. The LED can't be an input.
     assert sorted(refused) == [4, 5, 17, 23, 24, 25]
+    opened.close()
+    if MODULE:
+        check_gpio_module(found)
 
 
 def check_adc(found):

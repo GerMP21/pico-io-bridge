@@ -7,6 +7,7 @@
 /* The drivers that take the place of the ones of dln2, only in this board */
 extern struct platform_driver pico_i2c_driver;
 extern struct platform_driver pico_adc_driver;
+extern struct platform_driver pico_gpio_driver;
 
 /* If the platform device is a function of dln2 with this name, in this board */
 bool pico_is_function(struct device *dev, const char *name);
