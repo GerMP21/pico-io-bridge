@@ -4,7 +4,9 @@ This project turns the Raspberry Pi Pico into a USB I/O Board.
 
 It implements the USB protocol used by the dln2 Linux drivers and in addition it supports 2 CDC UARTS.
 
-<img src="./pinout.svg" width="50%">
+<img src="./pinout.svg" width="70%">
+
+UART0 to UART3 in the picture are the serial ports 1 to 4. In the [RS-485](#rs-485) firmware, GP2 and GP10 control the transceivers instead of PWM.
 
 This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io-board), prepared to be used as a bridge by [Interpres](https://github.com/GerMP21/Interpres-Glossa). The [changelog](CHANGELOG.md) says what is different. The [wiki](https://github.com/notro/pico-usb-io-board/wiki) of the original project has more information.
 
@@ -123,7 +125,7 @@ $ i2ctransfer -y 0 w1@0x50 0x10 r4                # reads 4 bytes from the regis
 
 ### The second bus
 
-It is in GP6 (SDA) and GP7 (SCL), and only exists with the module. It is for chips that have the same address, or that work at different voltages or speeds. It is like the first one, with its own clock and its own pull-up resistors. This turns it on, and ```i2cdetect -l``` shows it with the name ```pico-i2c2-*```:
+It is in GP6 (SDA) and GP7 (SCL), and only exists with the module. It is for chips that have the same address, or that need different speeds. It is 3.3 V, like the first one. It has the same limits, its own clock and its own pull-up resistors. This turns it on, and ```i2cdetect -l``` shows it with the name ```pico-i2c2-*```:
 ```
 $ echo 1 | sudo tee /sys/bus/usb/devices/*:1.0/dln2-i2c*/second_bus
 ```
@@ -583,4 +585,4 @@ Unless otherwise stated, all code and data is licensed under a [CC0 license](htt
 
 The [Openmoko Product ID](https://github.com/openmoko/openmoko-usb-oui) [1d50:6170](https://github.com/openmoko/openmoko-usb-oui/pull/35) can only be used under a [FOSS license](https://github.com/openmoko/openmoko-usb-oui#conditions).
 
-["Raspberry Pi Pico Pinout Diagram"](https://www.raspberrypi.com/documentation/microcontrollers/images/Pico-R3-SDK11-Pinout.svg) by [Raspberry Pi (Trading) Ltd](https://www.raspberrypi.com/), used under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/) / Pinout simplified from original
+["Raspberry Pi Pico Pinout Diagram"](https://www.raspberrypi.com/documentation/microcontrollers/images/Pico-R3-SDK11-Pinout.svg) by [Raspberry Pi (Trading) Ltd](https://www.raspberrypi.com/), used under [CC BY-SA](https://creativecommons.org/licenses/by-sa/4.0/) / Pinout simplified from original, and with the functions of this firmware

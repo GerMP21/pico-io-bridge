@@ -6740,4 +6740,59 @@
    d="m 587.1,736.7 4,-6.5 h 2.6 l -5.3,8.5 5.5,8.6 h -2.6 l -4.1,-6.7 -4.2,6.7 h -2.6 l 5.5,-8.6 -5.3,-8.5 h 2.6 z"
    id="path1806"
    style="fill:#ffffff" />
-	</g></svg>
+	</g><g id="Fork" style="font-family:sans-serif;font-size:24px;text-anchor:middle">
+<path d="M358 385.6h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="372.1" width="125" height="27" fill="#ffffff" stroke="#b3541e" stroke-width="3"/>
+<text x="294" y="393.6" fill="#b3541e">PWM 0</text>
+<path d="M358 428.8h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="415.3" width="125" height="27" fill="#ffffff" stroke="#b3541e" stroke-width="3"/>
+<text x="294" y="436.8" fill="#b3541e">PWM 1</text>
+<path d="M358 817.6h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="804.1" width="125" height="27" fill="#ffffff" stroke="#b3541e" stroke-width="3"/>
+<text x="294" y="825.6" fill="#b3541e">PWM 2</text>
+<path d="M358 601.6h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="588.1" width="125" height="27" fill="#ffffff" stroke="#1f5f8b" stroke-width="3"/>
+<text x="294" y="609.6" fill="#1f5f8b">I2C2 SDA</text>
+<path d="M358 644.8h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="631.3" width="125" height="27" fill="#ffffff" stroke="#1f5f8b" stroke-width="3"/>
+<text x="294" y="652.8" fill="#1f5f8b">I2C2 SCL</text>
+<path d="M358 860.8h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="847.3" width="125" height="27" fill="#ffffff" stroke="#8a1c5c" stroke-width="3"/>
+<text x="294" y="868.8" fill="#8a1c5c">1-Wire</text>
+<path d="M358 904.0h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="890.5" width="125" height="27" fill="#5f3aa0" stroke="#5f3aa0" stroke-width="3"/>
+<text x="294" y="912.0" fill="#ffffff">UART2 TX</text>
+<path d="M358 947.2h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="933.7" width="125" height="27" fill="#5f3aa0" stroke="#5f3aa0" stroke-width="3"/>
+<text x="294" y="955.2" fill="#ffffff">UART2 RX</text>
+<path d="M358 1033.6h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="1020.1" width="125" height="27" fill="#5f3aa0" stroke="#5f3aa0" stroke-width="3"/>
+<text x="294" y="1041.6" fill="#ffffff">UART3 TX</text>
+<path d="M358 1076.8h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="231.5" y="1063.3" width="125" height="27" fill="#5f3aa0" stroke="#5f3aa0" stroke-width="3"/>
+<text x="294" y="1084.8" fill="#ffffff">UART3 RX</text>
+<path d="M1095 860.8h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="1104.5" y="847.3" width="125" height="27" fill="#ffffff" stroke="#b0267a" stroke-width="3"/>
+<text x="1167" y="868.8" fill="#b0267a">SPI CS1</text>
+<path d="M1095 817.6h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="1104.5" y="804.1" width="125" height="27" fill="#ffffff" stroke="#b0267a" stroke-width="3"/>
+<text x="1167" y="825.6" fill="#b0267a">SPI CS2</text>
+<path d="M1095 731.2h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="1104.5" y="717.7" width="125" height="27" fill="#ffffff" stroke="#b0267a" stroke-width="3"/>
+<text x="1167" y="739.2" fill="#b0267a">SPI CS3</text>
+<path d="M1095 644.8h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="1104.5" y="631.3" width="125" height="27" fill="#1b7a5a" stroke="#1b7a5a" stroke-width="3"/>
+<text x="1167" y="652.8" fill="#ffffff">ADC 0</text>
+<path d="M1095 601.6h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="1104.5" y="588.1" width="125" height="27" fill="#1b7a5a" stroke="#1b7a5a" stroke-width="3"/>
+<text x="1167" y="609.6" fill="#ffffff">ADC 1</text>
+<path d="M1095 515.2h8" stroke="#d9dadb" stroke-width="3"/>
+<rect x="1104.5" y="501.7" width="125" height="27" fill="#1b7a5a" stroke="#1b7a5a" stroke-width="3"/>
+<text x="1167" y="523.2" fill="#ffffff">ADC 2</text>
+<path d="M212 241H200V1092H212" fill="none" stroke="#373a44" stroke-width="3"/>
+<text transform="translate(186 666) rotate(-90)" fill="#373a44">Logic analyzer: GP0 to GP15</text>
+<rect x="1103" y="131.5" width="45" height="27" fill="#ffffff" stroke="#373a44" stroke-width="3"/>
+<text x="1160" y="153" fill="#373a44" style="text-anchor:start">GPIO until it is turned on</text>
+<text x="1103" y="110" fill="#c02020" style="text-anchor:start;font-weight:bold">GP pins: 3.3 V only</text>
+</g>
+</svg>
