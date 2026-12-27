@@ -215,6 +215,8 @@ void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts)
     if (itf == CDC_LOGIC) {
         if (dtr)
             sump_open();
+        else
+            sump_close();
         return;
     }
 

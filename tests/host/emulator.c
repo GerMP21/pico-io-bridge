@@ -347,7 +347,7 @@ void pico_get_unique_board_id_string(char *id, uint len) { snprintf(id, len, "E6
 
 // The pins of the logic analyzer count: GP0 changes in every sample, GP1 every 2, GP2 every 4, and so on.
 // At 50 kHz it loses samples.
-static uint8_t captured[CAPTURE_BYTES];
+static uint8_t captured[CAPTURE_BYTES] __attribute__((aligned(4)));
 static enum capture_state capture;
 bool capture_start(uint8_t base, uint8_t sample_bytes, uint32_t divider, uint32_t count)
 {
@@ -362,7 +362,25 @@ bool capture_start(uint8_t base, uint8_t sample_bytes, uint32_t divider, uint32_
 }
 enum capture_state capture_get_state(void) { return capture; }
 void capture_stop(void) { capture = CAPTURE_IDLE; }
-const uint8_t *capture_data(void) { return captured; }
+const uint8_t *capture_data(uint32_t offset) { return captured + offset; }
+// What comes after the first CAPTURE_BYTES isn't looked at, so the trigger never comes
+bool capture_start_triggered(uint8_t base, uint8_t sample_bytes, uint32_t divider, uint32_t count,
+                             const struct trigger *trigger, uint32_t before)
+{
+    struct trigger looking = *trigger;
+    if ((uint64_t)divider * (4 / sample_bytes) < CAPTURE_TRIGGER_WORD_CYCLES || !capture_start(base, sample_bytes, divider, CAPTURE_BYTES))
+        return false;
+    uint32_t at = trigger_find(&looking, captured, sample_bytes, before, CAPTURE_BYTES);
+    if (at == CAPTURE_BYTES) {
+        capture = CAPTURE_RUNNING;
+        return true;
+    }
+    for (uint32_t i = 0; i < count / sample_bytes; i++) {
+        uint16_t value = ((at - before) / sample_bytes + i) >> base;
+        memcpy(captured + i * sample_bytes, &value, sample_bytes);
+    }
+    return true;
+}
 
 /********************************************************************************************/
 int main(void)

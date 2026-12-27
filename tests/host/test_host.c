@@ -3,6 +3,7 @@
  * Runs the protocol code of the firmware on the computer, without a Pico. It sends the messages
  * that the Linux drivers dln2, i2c-dln2 and spi-dln2 send, and checks what those drivers check.
  */
+#include <stdlib.h>
 #include "tusb.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
@@ -11,6 +12,7 @@
 #include "cdc-uart.h"
 #include "pio-uart.h"
 #include "onewire.h"
+#include "logic/trigger.h"
 
 #define CMD(module, id) (((module) << 8) | (id))
 #define EP_OUT 0x09
@@ -246,6 +248,42 @@ static void test_onewire(void)
     CHECK(RESULT != 0);
 }
 
+// Against the simplest way, with random samples, masks, stages and pieces
+static void test_trigger(void)
+{
+    static uint8_t buffer[512] __attribute__((aligned(4)));
+
+    srand(1);
+    for (int again = 0; again < 20000; again++) {
+        uint8_t bytes = 1 + rand() % 2;
+        struct trigger trigger = { .stages = 1 + rand() % TRIGGER_STAGES }, slow;
+        // Few different values, so that they are often right, and often only almost
+        for (size_t i = 0; i < sizeof(buffer); i++)
+            buffer[i] = rand() % 4 ? (uint8_t[]){ 0, 1, 0x80, 0xff }[rand() % 4] : rand();
+        for (int i = 0; i < TRIGGER_STAGES; i++) {
+            trigger.match[i].mask = (rand() % 3 ? 0xffff : rand()) & (bytes == 1 ? 0xff : 0xffff);
+            trigger.match[i].value = (rand() % 2 ? buffer[rand() % 256] * 0x0101 : rand()) & trigger.match[i].mask;
+        }
+        slow = trigger;
+        uint32_t start = rand() % 128 * bytes, expected = start;
+        for (; expected < sizeof(buffer); expected += bytes) {
+            uint16_t sample = buffer[expected] | (bytes == 2 ? buffer[expected + 1] << 8 : 0);
+            if ((sample & slow.match[slow.stage].mask) == slow.match[slow.stage].value && ++slow.stage == slow.stages)
+                break;
+        }
+        for (uint32_t from = start, to = start; to < sizeof(buffer); from = to) {
+            to = from + rand() % 100 * bytes;
+            to = to < sizeof(buffer) ? to : sizeof(buffer);
+            uint32_t found = trigger_find(&trigger, buffer, bytes, from, to);
+            if (found != to || to == sizeof(buffer)) {
+                CHECK(found == expected);
+                break;
+            }
+            CHECK(expected >= to);
+        }
+    }
+}
+
 static size_t i2c_message(uint8_t *msg, uint8_t addr, uint16_t len)
 {
     memset(msg, 0, 9);
@@ -400,6 +438,7 @@ void pio_uart_write(uint8_t p, uint8_t byte) { (void)p; (void)byte; CHECK(false)
 void pio_uart_set_break(uint8_t p, bool on) { (void)p; (void)on; CHECK(false); }
 void pio_uart_task(uint8_t p) { (void)p; CHECK(false); }
 void sump_open(void) { CHECK(false); }
+void sump_close(void) {}
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
 void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms);
 
@@ -562,7 +601,7 @@ static void test_rs485(void)
 int main(void)
 {
     struct { const char *name; void (*run)(void); } tests[] = {
-        { "spi", test_spi }, { "onewire", test_onewire }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
+        { "spi", test_spi }, { "onewire", test_onewire }, { "trigger", test_trigger }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
         { "uart errors", test_uart_errors }, { "rs485", test_rs485 },
     };
     cdc_uart_init();
