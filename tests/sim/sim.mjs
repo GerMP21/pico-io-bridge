@@ -36,11 +36,13 @@ export class Pico {
     }
     this.mcu.core.PC = 0x10000000;
     // The simulator runs the PIO by itself, without relation to the clock. Here it goes with it.
-    this.pio = this.mcu.pio[0];
-    this.pio.run = () => {};
-    // This one with the delays of its instructions and its dividers, which the simulator ignores
-    this.timedPio = this.mcu.pio[1];
-    this.timedPio.run = () => {};
+    // The first state machine is the logic analyzer, which the simulator can run without its delays.
+    const [pio, other] = this.mcu.pio;
+    this.pio = pio;
+    pio.run = other.run = () => {};
+    pio.step = () => { pio.machines[0].step(); pio.checkChangedPins(); };
+    // The rest have the delays of their instructions and their dividers, which the simulator ignores
+    this.timed = [{ pio, machines: pio.machines.slice(1) }, { pio: other, machines: other.machines }];
     this.cycle = 0;
 
     this.received = [];
@@ -89,8 +91,8 @@ export class Pico {
           sim.clock.tick(this.nanos);
           this.cycle++;
           this.onCycle?.();
-          if (!this.timedPio.stopped) this.#stepTimedPio();
-          if (!pio.stopped) {
+          for (const timed of this.timed) if (!timed.pio.stopped) this.#stepTimed(timed);
+          if (pio.machines[0].enabled) {
             for (this.#steps += this.stepsPerCycle; this.#steps >= 1; this.#steps--) pio.step();
           }
         }
@@ -99,9 +101,9 @@ export class Pico {
     return condition();
   }
 
-  #stepTimedPio() {
+  #stepTimed({ pio, machines }) {
     let changed = false;
-    for (const machine of this.timedPio.machines) {
+    for (const machine of machines) {
       if (!machine.enabled) { machine.due = undefined; continue; }
       if (machine.due === undefined) { machine.due = this.cycle; machine.seen = machine.cycles; }
       if (machine.due > this.cycle) continue;
@@ -111,7 +113,7 @@ export class Pico {
       machine.due += Math.max(machine.cycles - machine.seen, 1) * divider;
       machine.seen = machine.cycles;
     }
-    if (changed) this.timedPio.checkChangedPins();
+    if (changed) pio.checkChangedPins();
   }
 
   // When the firmware has room and there is something to send

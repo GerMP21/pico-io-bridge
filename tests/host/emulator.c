@@ -5,10 +5,12 @@
  *
  * What is connected to it:
  *   I2C    a memory of 256 bytes at address 0x50, with one byte of register
- *   SPI    MISO joined to MOSI
+ *   SPI    MISO joined to MOSI in the first chip. The others also invert the bits of their number: 0x01 in the
+ *          second one, 0x02 in the third, and 0x03 in the last. With none or several selected, all ones.
  *   GPIO   GP3 joined to GP2
  *          GP7 is the output of a generator. When GP6 rises it sends 100 pulses at once, and when GP6 falls
  *          one that is so short that both of its edges arrive in the same interrupt.
+ *   1-Wire two thermometers DS18B20, with 21.5 °C and -10.125 °C
  *   UART   RX joined to TX, in the four ports. At some speeds everything arrives wrong: 300 baud with framing
  *          errors, 600 with parity errors, and 1200 with overruns.
  *   ADC    0.825 V, 1.65 V and 3.3 V in GP26, GP27 and GP28
@@ -22,6 +24,7 @@
 #include "dln2.h"
 #include "cdc-uart.h"
 #include "pio-uart.h"
+#include "onewire.h"
 #include "logic/capture.h"
 #include "logic/sump.h"
 
@@ -166,7 +169,14 @@ uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uin
 int spi_write_read_blocking(spi_inst_t *spi, const uint8_t *src, uint8_t *dst, size_t len)
 {
     (void)spi;
-    memmove(dst, src, len);
+    int selected = -1, count = 0;
+    for (int cs = 0; cs < 4; cs++) {
+        uint pin = (uint[]){ 17, 20, 21, 22 }[cs];
+        if (pins[pin].out && !pins[pin].value)
+            selected = cs, count++;
+    }
+    for (size_t i = 0; i < len; i++)
+        dst[i] = count == 1 ? src[i] ^ selected : 0xff;
     return len;
 }
 int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t len)
@@ -176,6 +186,124 @@ int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t le
     return len;
 }
 int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len) { (void)spi; (void)src; return len; }
+
+// Each thermometer sends or receives a bit at a time. The line is low if any of them says so.
+struct thermometer {
+    uint8_t number[8], memory[9];
+    int16_t sixteenths;
+    enum { QUIET, COMMAND, SEARCHED, MATCHED, NUMBER, FUNCTION, READ } state;
+    uint8_t command;
+    uint bit;
+};
+static struct thermometer thermometers[] = {
+    { .number = { 0x28, 1, 2, 3, 4, 5, 6 }, .sixteenths = 21.5 * 16 },
+    { .number = { 0x28, 0xff, 0x64, 1, 2, 3, 4 }, .sixteenths = -10.125 * 16 },
+};
+static uint8_t crc8(const uint8_t *from, uint len)
+{
+    uint8_t crc = 0;
+    for (uint i = 0; i < len * 8; i++)
+        crc = (crc >> 1) ^ (((crc ^ from[i / 8] >> (i % 8)) & 1) ? 0x8c : 0);
+    return crc;
+}
+static bool bit_of(const uint8_t *from, uint n) { return from[n / 8] >> (n % 8) & 1; }
+// What it sends in this bit. To receive one is to send a 1.
+static bool thermometer_sends(struct thermometer *t)
+{
+    switch (t->state) {
+    case SEARCHED:  return t->bit % 3 == 2 || bit_of(t->number, t->bit / 3) ^ (t->bit % 3);
+    case NUMBER:    return bit_of(t->number, t->bit);
+    case READ:      return bit_of(t->memory, t->bit);
+    default:        return true;
+    }
+}
+static void thermometer_ends_bit(struct thermometer *t, bool line)
+{
+    uint bit = t->bit++;
+    switch (t->state) {
+    case COMMAND:
+    case FUNCTION:
+        t->command = t->command >> 1 | line << 7;
+        if (bit < 7)
+            break;
+        t->bit = 0;
+        if (t->state == COMMAND) {
+            t->state = t->command == 0xf0 ? SEARCHED : t->command == 0x55 ? MATCHED : t->command == 0x33 ? NUMBER :
+                       t->command == 0xcc ? FUNCTION : QUIET;
+        } else {
+            if (t->command == 0x44) {
+                memcpy(t->memory, &t->sixteenths, 2);
+                t->memory[8] = crc8(t->memory, 8);
+            }
+            t->state = t->command == 0xbe ? READ : QUIET;
+        }
+        break;
+    case SEARCHED:
+        if ((bit % 3 == 2 && line != bit_of(t->number, bit / 3)) || bit == 191)
+            t->state = QUIET;
+        break;
+    case MATCHED:
+        if (line != bit_of(t->number, bit))
+            t->state = QUIET;
+        else if (bit == 63)
+            t->state = FUNCTION, t->bit = 0;
+        break;
+    case NUMBER:
+        if (bit == 63)
+            t->state = QUIET;
+        break;
+    case READ:
+        if (bit == 71)
+            t->state = QUIET;
+        break;
+    case QUIET:
+        break;
+    }
+}
+static int onewire_bits[4], onewire_count;
+void onewire_start(uint8_t pin)
+{
+    (void)pin;
+    for (uint i = 0; i < 2; i++) {
+        struct thermometer *t = &thermometers[i];
+        t->number[7] = crc8(t->number, 7);
+        // 85 °C until it measures, as the real one, with 12 bits
+        memcpy(t->memory, (uint8_t[]){ 0x50, 0x05, 0x4b, 0x46, 0x7f, 0xff, 0x0c, 0x10 }, 8);
+        t->memory[8] = crc8(t->memory, 8);
+    }
+    onewire_count = 0;
+    fprintf(stderr, "1-Wire on\n");
+}
+void onewire_stop(void) { fprintf(stderr, "1-Wire off\n"); }
+bool onewire_is_idle(void) { return !onewire_count; }
+void onewire_reset(void)
+{
+    fprintf(stderr, "1-Wire reset\n");
+    for (uint i = 0; i < 2; i++)
+        thermometers[i].state = COMMAND, thermometers[i].bit = 0;
+    onewire_bits[0] = 0;
+    onewire_bits[1] = 1;
+    onewire_count = 2;
+}
+bool onewire_put(bool bit)
+{
+    if (onewire_count == 4)
+        return false;
+    for (uint i = 0; i < 2; i++)
+        bit &= thermometer_sends(&thermometers[i]);
+    for (uint i = 0; i < 2; i++)
+        thermometer_ends_bit(&thermometers[i], bit);
+    onewire_bits[onewire_count++] = bit;
+    return true;
+}
+int onewire_get(void)
+{
+    if (!onewire_count)
+        return -1;
+    int bit = onewire_bits[0];
+    memmove(onewire_bits, onewire_bits + 1, --onewire_count * sizeof(int));
+    return bit;
+}
 
 uart_inst_t fake_uarts[4] = { { 0 }, { 1 }, { 2 }, { 3 } };
 static struct { uint32_t data[32]; uint read, written, baud; } fifos[4];
@@ -248,6 +376,7 @@ int main(void)
             usbip_move();
             tud_task();
             dln2_gpio_task();
+            dln2_onewire_task();
             cdc_uart_task();
             sump_task();
         }

@@ -2,7 +2,7 @@
 # Tests of the firmware on the computer, without a Pico. See README.md.
 ROOT = ../..
 TINYUSB = $(ROOT)/pico-sdk/lib/tinyusb/src
-FIRMWARE = $(addprefix $(ROOT)/,dln2.c dln2-pin.c dln2-i2c.c dln2-spi.c dln2-adc.c dln2-gpio.c cdc-uart.c)
+FIRMWARE = $(addprefix $(ROOT)/,dln2.c dln2-pin.c dln2-i2c.c dln2-spi.c dln2-adc.c dln2-gpio.c dln2-onewire.c cdc-uart.c)
 CFLAGS = -std=gnu11 -g -O1 -Isdk -I$(ROOT)
 SANITIZE = -fsanitize=address,undefined -fno-sanitize=alignment
 HEADERS = $(wildcard $(ROOT)/*.h $(ROOT)/logic/*.h) $(shell find sdk tinyusb -name '*.h')

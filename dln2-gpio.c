@@ -364,8 +364,7 @@ bool dln2_handle_gpio(struct dln2_slot *slot)
     case PICO_GPIO_SET_ALL:
         return dln2_gpio_set_all(slot);
     default:
-        LOG1("GPIO command not supported: 0x%04x\n", hdr->id);
-        return dln2_response_error(slot, DLN2_RES_COMMAND_NOT_SUPPORTED);
+        return dln2_handle_onewire(slot);
     }
 }
 

@@ -36,6 +36,8 @@
 #define DLN2_SPI_SS_MULTI_DISABLE               DLN2_SPI_CMD(0x39)
 #define DLN2_SPI_GET_SUPPORTED_FRAME_SIZES      DLN2_SPI_CMD(0x43)
 #define DLN2_SPI_GET_SS_COUNT                   DLN2_SPI_CMD(0x44)
+// Only for linux/pico-io. It is not from the DLN-2 adapter: u8 chip select, u8 on
+#define DLN2_SPI_PICO_ENABLE_SS                 DLN2_SPI_CMD(0x40)
 #define DLN2_SPI_GET_MIN_FREQUENCY              DLN2_SPI_CMD(0x45)
 #define DLN2_SPI_GET_MAX_FREQUENCY              DLN2_SPI_CMD(0x46)
 
@@ -57,6 +59,13 @@ struct {
 } dln2_spi_config;
 
 static uint8_t dln2_spi_tmp_buf[DLN2_SPI_MAX_XFER_SIZE];
+
+// Only the first one is always in use. linux/pico-io turns on the others, which are GPIO until then.
+static const uint8_t dln2_spi_cs_pins[] = { PICO_DEFAULT_SPI_CSN_PIN, 20, 21, 22 };
+#define DLN2_SPI_CS_COUNT   (sizeof(dln2_spi_cs_pins) / sizeof(dln2_spi_cs_pins[0]))
+#define DLN2_SPI_CS_ALL     ((1 << DLN2_SPI_CS_COUNT) - 1)
+static uint8_t dln2_spi_cs_enabled;     // a bit for each one
+static uint8_t dln2_spi_cs;             // the selected one
 
 static bool dln2_spi_enable(struct dln2_slot *slot, bool enable)
 {
@@ -224,10 +233,21 @@ static void dln2_spi_cs_active(bool active)
     if (!active)
         sleep_us(us);
 
-    gpio_put(PICO_DEFAULT_SPI_CSN_PIN, !active);
+    gpio_put(dln2_spi_cs_pins[dln2_spi_cs], !active);
 
     if (active)
         sleep_us(us);
+}
+
+static void dln2_spi_release_cs(void)
+{
+    if (dln2_spi_cs_enabled & 1 << dln2_spi_cs)
+        gpio_put(dln2_spi_cs_pins[dln2_spi_cs], 1);
+}
+
+static bool dln2_spi_can_transfer(void)
+{
+    return dln2_spi_cs_enabled & 1 << dln2_spi_cs;
 }
 
 static bool dln2_spi_read_write(struct dln2_slot *slot)
@@ -253,6 +273,8 @@ static bool dln2_spi_read_write(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
     if (cmd->size > DLN2_SPI_MAX_XFER_SIZE)
         return dln2_response_error(slot, DLN2_RES_BAD_PARAMETER);
+    if (!dln2_spi_can_transfer())
+        return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
     if (cmd->size != (len - 4))
         return dln2_response_error(slot, DLN2_RES_INVALID_BUFFER_SIZE);
 
@@ -292,6 +314,8 @@ static bool dln2_spi_read(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
     if (len > DLN2_SPI_MAX_XFER_SIZE)
         return dln2_response_error(slot, DLN2_RES_BAD_PARAMETER);
+    if (!dln2_spi_can_transfer())
+        return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
 
     put_unaligned_le16(len, size);
 
@@ -325,6 +349,8 @@ static bool dln2_spi_write(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
     if (cmd->size > DLN2_SPI_MAX_XFER_SIZE)
         return dln2_response_error(slot, DLN2_RES_BAD_PARAMETER);
+    if (!dln2_spi_can_transfer())
+        return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
     if (cmd->size != (len - 4))
         return dln2_response_error(slot, DLN2_RES_INVALID_BUFFER_SIZE);
 
@@ -353,12 +379,56 @@ static bool dln2_spi_set_ss(struct dln2_slot *slot)
     if (cmd->port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
 
-    if (cmd->cs_mask & 0xFE != 0xFE)
+    // The selected one is the only 0
+    for (uint8_t cs = 0; cs < DLN2_SPI_CS_COUNT; cs++) {
+        if (cmd->cs_mask != (uint8_t)~(1 << cs))
+            continue;
+        if (!(dln2_spi_cs_enabled & 1 << cs))
+            break;
+        // It can still be low, if the last transfer left it so
+        dln2_spi_release_cs();
+        dln2_spi_cs = cs;
+        return dln2_response(slot, 0);
+    }
+
+    return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
+}
+
+static uint16_t dln2_spi_enable_cs(uint8_t cs, bool enable)
+{
+    uint pin = dln2_spi_cs_pins[cs];
+    int res = enable ? dln2_pin_request(pin, DLN2_MODULE_SPI) : dln2_pin_free(pin, DLN2_MODULE_SPI);
+    if (res)
+        return res;
+
+    if (enable && !(dln2_spi_cs_enabled & 1 << cs)) {
+        // High before it is an output, or the chip would be selected for a moment
+        gpio_init(pin);
+        gpio_put(pin, 1);
+        gpio_set_dir(pin, GPIO_OUT);
+    } else if (!enable && (dln2_spi_cs_enabled & 1 << cs)) {
+        gpio_set_function(pin, GPIO_FUNC_NULL);
+        // The chip can still be there, and it must not be selected
+        if (cs)
+            gpio_pull_up(pin);
+    }
+    dln2_spi_cs_enabled = (dln2_spi_cs_enabled & ~(1 << cs)) | enable << cs;
+    return 0;
+}
+
+static bool dln2_spi_pico_enable_ss(struct dln2_slot *slot)
+{
+    struct {
+        uint8_t cs;
+        uint8_t enable;
+    } *cmd = dln2_slot_header_data(slot);
+
+    DLN2_VERIFY_COMMAND_SIZE(slot, sizeof(*cmd));
+    if (!cmd->cs || cmd->cs >= DLN2_SPI_CS_COUNT)
         return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
 
-    // Nothing to do since there's only one chip select
-
-    return dln2_response(slot, 0);
+    uint16_t res = dln2_spi_enable_cs(cmd->cs, cmd->enable);
+    return res ? dln2_response_error(slot, res) : dln2_response(slot, 0);
 }
 
 static bool dln2_spi_ss_multi_enable(struct dln2_slot *slot, bool enable)
@@ -367,8 +437,6 @@ static bool dln2_spi_ss_multi_enable(struct dln2_slot *slot, bool enable)
         uint8_t port;
         uint8_t cs_mask;
     } *cmd = dln2_slot_header_data(slot);
-    uint cs = PICO_DEFAULT_SPI_CSN_PIN;
-
     DLN2_VERIFY_COMMAND_SIZE(slot, sizeof(*cmd));
 
     LOG1("%s: port=%u cs_mask=0x%02x\n", enable ? "DLN2_SPI_SS_MULTI_ENABLE" : "DLN2_SPI_SS_MULTI_DISABLE", cmd->port, cmd->cs_mask);
@@ -376,26 +444,12 @@ static bool dln2_spi_ss_multi_enable(struct dln2_slot *slot, bool enable)
     if (cmd->port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
 
-    if (cmd->cs_mask != 0x01)
+    if (!(cmd->cs_mask & 0x01) || cmd->cs_mask & ~DLN2_SPI_CS_ALL)
         return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
 
-    if (enable) {
-        int res = dln2_pin_request(cs, DLN2_MODULE_SPI);
-        if (res)
-            return dln2_response_error(slot, res);
-
-        gpio_init(cs);
-        gpio_set_dir(cs, GPIO_OUT);
-        gpio_put(cs, 1);
-    } else {
-        int res = dln2_pin_free(cs, DLN2_MODULE_SPI);
-        if (res)
-            return dln2_response_error(slot, res);
-
-        gpio_set_function(cs, GPIO_FUNC_NULL);
-    }
-
-    return dln2_response(slot, 0);
+    // The Linux driver asks for all of them, but the others need DLN2_SPI_PICO_ENABLE_SS
+    uint16_t res = dln2_spi_enable_cs(0, enable);
+    return res ? dln2_response_error(slot, res) : dln2_response(slot, 0);
 }
 
 static bool dln2_spi_get_supported_frame_sizes(struct dln2_slot *slot)
@@ -432,8 +486,14 @@ static bool dln2_spi_get_ss_count(struct dln2_slot *slot)
     // set defaults
     dln2_spi_config.freq = DLN2_SPI_DEFAULT_FREQUENCY;
     dln2_spi_config.bpw = 8;
+    // A driver starts, so nobody uses the ones that were turned on before
+    for (uint8_t cs = 1; cs < DLN2_SPI_CS_COUNT; cs++) {
+        if (dln2_spi_cs_enabled & 1 << cs)
+            dln2_spi_enable_cs(cs, false);
+    }
+    dln2_spi_cs = 0;
 
-    return dln2_response_u16(slot, 1);
+    return dln2_response_u16(slot, DLN2_SPI_CS_COUNT);
 }
 
 static uint dln2_spi_get_frequency(struct dln2_slot *slot, uint32_t freq)
@@ -482,6 +542,8 @@ bool dln2_handle_spi(struct dln2_slot *slot)
         return dln2_spi_get_supported_frame_sizes(slot);
     case DLN2_SPI_GET_SS_COUNT:
         return dln2_spi_get_ss_count(slot);
+    case DLN2_SPI_PICO_ENABLE_SS:
+        return dln2_spi_pico_enable_ss(slot);
     case DLN2_SPI_GET_MIN_FREQUENCY:
         return dln2_spi_get_frequency(slot, dln2_spi_min_frequency());
     case DLN2_SPI_GET_MAX_FREQUENCY:

@@ -9,7 +9,7 @@ TAG="${1:-}"
 
 fail() { echo "package.sh: $*" >&2; exit 1; }
 
-# 0x0014 is 0.14
+# 0x0015 is 0.15
 bcd=$(sed -nE 's/^#define FIRMWARE_VERSION 0x([0-9]{4})$/\1/p' version.h)
 [[ $bcd =~ ^[0-9]{4}$ ]] || fail "the version was not found"
 version="$((10#${bcd:0:2})).${bcd:2:2}"
@@ -33,7 +33,7 @@ cp "$BUILD_DIR/dln2.uf2" "dist/$name.uf2"
 cp "$BUILD_DIR/dln2-rs485.uf2" "dist/$name-rs485.uf2"
 cp linux/60-pico-usb-io-board.rules dist/
 tar -czf "dist/pico-io-$version.tar.gz" --owner=0 --group=0 --transform "s,^linux/pico-io,pico-io-$version," \
-    linux/pico-io/{{core,i2c,adc,gpio,spi}.c,pico-io.h,Makefile,dkms.conf}
+    linux/pico-io/{{core,i2c,adc,gpio,onewire,spi}.c,pico-io.h,Makefile,dkms.conf}
 (cd dist && sha256sum -- * > SHA256SUMS)
 echo "$notes" > dist-notes.md
 ls -l dist

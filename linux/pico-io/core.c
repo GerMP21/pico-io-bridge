@@ -14,7 +14,7 @@
 
 #define PICO_VENDOR	0x1d50
 #define PICO_PRODUCT	0x6170
-/* The first version with the commands */
+/* The first version with the commands. Each function checks if it needs a later one. */
 #define PICO_VERSION	0x0014
 
 static const struct {
@@ -39,6 +39,11 @@ bool pico_is_function(struct device *dev, const char *name)
 	return le16_to_cpu(usb->descriptor.idVendor) == PICO_VENDOR &&
 	       le16_to_cpu(usb->descriptor.idProduct) == PICO_PRODUCT &&
 	       le16_to_cpu(usb->descriptor.bcdDevice) >= PICO_VERSION;
+}
+
+u16 pico_version(struct device *dev)
+{
+	return le16_to_cpu(interface_to_usbdev(to_usb_interface(dev->parent))->descriptor.bcdDevice);
 }
 
 static struct device_driver *driver_for(struct device *dev)
@@ -73,6 +78,8 @@ static int notify(struct notifier_block *nb, unsigned long action, void *data)
 			dev_warn(dev, "it keeps the driver of dln2\n");
 	} else if (action == BUS_NOTIFY_BOUND_DRIVER) {
 		pico_spi_add(dev);
+	} else if (action == BUS_NOTIFY_UNBIND_DRIVER) {
+		pico_spi_unbind(dev);
 	}
 	return NOTIFY_DONE;
 }
