@@ -21,8 +21,21 @@
 #define LOG2    //printf
 
 static struct dln2_i2c_device **dln2_i2c_devices;
-// Zero while it is disabled
-static uint32_t dln2_i2c_hz;
+
+// The second one is only for linux/pico-io
+static struct dln2_i2c_port {
+    i2c_inst_t *i2c;
+    uint8_t sda, scl;
+    uint32_t hz;        // zero while it is disabled
+} dln2_i2c_ports[] = {
+    { i2c0, PICO_DEFAULT_I2C_SDA_PIN, PICO_DEFAULT_I2C_SCL_PIN },
+    { i2c1, 6, 7 },
+};
+
+static struct dln2_i2c_port *dln2_i2c_get_port(uint8_t port)
+{
+    return port < sizeof(dln2_i2c_ports) / sizeof(dln2_i2c_ports[0]) ? &dln2_i2c_ports[port] : NULL;
+}
 
 #define DLN2_I2C_CMD(cmd)       DLN2_CMD(cmd, DLN2_MODULE_I2C)
 
@@ -43,48 +56,52 @@ static uint32_t dln2_i2c_hz;
 // Linux driver timeout is 200ms
 #define DLN2_I2C_TIMEOUT_US     (150 * 1000)
 
+static void dln2_i2c_disable(struct dln2_i2c_port *port)
+{
+    dln2_pin_free(port->sda, DLN2_MODULE_I2C);
+    dln2_pin_free(port->scl, DLN2_MODULE_I2C);
+    gpio_set_function(port->sda, GPIO_FUNC_NULL);
+    gpio_set_function(port->scl, GPIO_FUNC_NULL);
+    i2c_deinit(port->i2c);
+    port->hz = 0;
+}
+
+void dln2_i2c_disconnect(void)
+{
+    if (dln2_i2c_ports[1].hz)
+        dln2_i2c_disable(&dln2_i2c_ports[1]);
+}
+
 static bool dln2_i2c_enable(struct dln2_slot *slot, bool enable)
 {
-    uint8_t *port = dln2_slot_header_data(slot);
-    uint scl = PICO_DEFAULT_I2C_SCL_PIN;
-    uint sda = PICO_DEFAULT_I2C_SDA_PIN;
+    uint8_t *number = dln2_slot_header_data(slot);
     int res;
 
-    LOG1("    %s: port=%u enable=%u\n", __func__, *port, enable);
+    LOG1("    %s: port=%u enable=%u\n", __func__, *number, enable);
 
-    if (dln2_slot_header_data_size(slot) != sizeof(*port))
+    if (dln2_slot_header_data_size(slot) != sizeof(*number))
         return dln2_response_error(slot, DLN2_RES_INVALID_COMMAND_SIZE);
-    if (*port)
+    struct dln2_i2c_port *port = dln2_i2c_get_port(*number);
+    if (!port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
 
     if (enable) {
-        res = dln2_pin_request(scl, DLN2_MODULE_I2C);
+        res = dln2_pin_request(port->scl, DLN2_MODULE_I2C);
         if (res)
             return dln2_response_error(slot, res);
 
-        res = dln2_pin_request(sda, DLN2_MODULE_I2C);
+        res = dln2_pin_request(port->sda, DLN2_MODULE_I2C);
         if (res) {
-            dln2_pin_free(scl, DLN2_MODULE_I2C);
+            dln2_pin_free(port->scl, DLN2_MODULE_I2C);
             return dln2_response_error(slot, res);
         }
 
-        dln2_i2c_hz = DLN2_I2C_DEFAULT_HZ;
-        i2c_init(i2c_default, dln2_i2c_hz);
-        gpio_set_function(scl, GPIO_FUNC_I2C);
-        gpio_set_function(sda, GPIO_FUNC_I2C);
-    } else {
-        res = dln2_pin_free(sda, DLN2_MODULE_I2C);
-        if (res)
-            return dln2_response_error(slot, res);
-
-        res = dln2_pin_free(scl, DLN2_MODULE_I2C);
-        if (res)
-            return dln2_response_error(slot, res);
-
-        gpio_set_function(sda, GPIO_FUNC_NULL);
-        gpio_set_function(scl, GPIO_FUNC_NULL);
-        i2c_deinit(i2c_default);
-        dln2_i2c_hz = 0;
+        port->hz = DLN2_I2C_DEFAULT_HZ;
+        i2c_init(port->i2c, port->hz);
+        gpio_set_function(port->scl, GPIO_FUNC_I2C);
+        gpio_set_function(port->sda, GPIO_FUNC_I2C);
+    } else if (port->hz) {
+        dln2_i2c_disable(port);
     }
 
     return dln2_response(slot, 0);
@@ -190,13 +207,14 @@ static bool dln2_i2c_pico_frequency(struct dln2_slot *slot)
 
     if (dln2_slot_header_data_size(slot) != sizeof(*msg))
         return dln2_response_error(slot, DLN2_RES_INVALID_COMMAND_SIZE);
-    if (msg->port)
+    struct dln2_i2c_port *port = dln2_i2c_get_port(msg->port);
+    if (!port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
-    if (!dln2_i2c_hz || hz < DLN2_I2C_MIN_HZ || hz > DLN2_I2C_MAX_HZ)
+    if (!port->hz || hz < DLN2_I2C_MIN_HZ || hz > DLN2_I2C_MAX_HZ)
         return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
 
-    dln2_i2c_hz = hz;
-    return dln2_response_u32(slot, i2c_set_baudrate(i2c_default, hz));
+    port->hz = hz;
+    return dln2_response_u32(slot, i2c_set_baudrate(port->i2c, hz));
 }
 
 struct dln2_i2c_transfer_msg {
@@ -242,16 +260,17 @@ static bool dln2_i2c_pico_transfer(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_COMMAND_SIZE);
     memcpy(buf, dln2_slot_header_data(slot), size);
     size -= sizeof(*msg);
-    if (msg->port)
+    struct dln2_i2c_port *port = dln2_i2c_get_port(msg->port);
+    if (!port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
     int read = dln2_i2c_check_messages(msg->messages, size);
-    if (!dln2_i2c_hz || msg->addr > 0x7f || read < 0)
+    if (!port->hz || msg->addr > 0x7f || read < 0)
         return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
 
-    *status = i2c_bus_transfer(msg->addr, msg->messages, size, status + 1, DLN2_I2C_TIMEOUT_US);
+    *status = i2c_bus_transfer(port->i2c, msg->addr, msg->messages, size, status + 1, DLN2_I2C_TIMEOUT_US);
     if (*status == I2C_BUS_TIMEOUT) {
         // The peripheral can be in the middle of something
-        i2c_init(i2c_default, dln2_i2c_hz);
+        i2c_init(port->i2c, port->hz);
     }
     return dln2_response(slot, 1 + (*status ? 0 : read));
 }

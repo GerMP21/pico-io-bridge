@@ -48,6 +48,7 @@ struct pico_gpio_event {
 struct pico_gpio {
 	struct platform_device *pdev;
 	struct gpio_chip chip;
+	struct pico_onewire *onewire;
 	unsigned long outputs;
 
 	struct mutex irq_lock;
@@ -340,6 +341,13 @@ static void pico_gpio_stop(void *data)
 	cancel_work_sync(&pico->work);
 }
 
+struct pico_onewire *pico_gpio_onewire(struct device *dev)
+{
+	struct pico_gpio *pico = dev_get_drvdata(dev);
+
+	return pico->onewire;
+}
+
 static int pico_gpio_probe(struct platform_device *pdev)
 {
 	struct pico_gpio *pico = devm_kzalloc(&pdev->dev, sizeof(*pico), GFP_KERNEL);
@@ -386,10 +394,20 @@ static int pico_gpio_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 	/* It runs before the lines leave */
-	return devm_add_action_or_reset(&pdev->dev, pico_gpio_stop, pico);
+	ret = devm_add_action_or_reset(&pdev->dev, pico_gpio_stop, pico);
+	if (ret)
+		return ret;
+	ret = pico_pwm_create(pdev);
+	if (ret)
+		return ret;
+	pico->onewire = pico_onewire_create(pdev);
+	return PTR_ERR_OR_ZERO(pico->onewire);
 }
 
 struct platform_driver pico_gpio_driver = {
 	.probe = pico_gpio_probe,
-	.driver.name = "pico-gpio",
+	.driver = {
+		.name = "pico-gpio",
+		.dev_groups = pico_gpio_groups,
+	},
 };

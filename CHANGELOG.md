@@ -1,8 +1,27 @@
 # Changelog
 
-## 0.14
+## 0.15
 
 Not released yet, nor tried on a real Pico.
+
+### Added
+
+Everything except the triggers needs the kernel module. What uses pins that were GPIO is off until a program asks for it.
+
+- **1-Wire:** in GP11, for thermometers such as the DS18B20. Linux doesn't look for devices by itself.
+- **SPI:** up to three more chips, with their chip selects in GP20, GP21 and GP22.
+- **I2C:** a second bus, in GP6 and GP7, with its own clock.
+- **PWM:** in GP2, GP3 and GP10, from 6 Hz to 50 MHz.
+- **ADC:** it can record without stopping, up to 50,000 samples per second between all the channels, with exact times.
+- **Logic analyzer:** triggers, with the samples from before them, up to 20 MHz with 8 channels and 10 MHz with 16.
+
+### Changed
+
+- **Logic analyzer:** the longest capture is 221,760 samples, instead of 229,376. The ADC and the triggers use that memory.
+
+## 0.14
+
+Never released, nor tried on a real Pico.
 
 ### Added
 

@@ -62,6 +62,8 @@ int main(void)
     {
         tud_task();
         dln2_gpio_task();
+        dln2_onewire_task();
+        dln2_adc_task();
         cdc_uart_task();
         sump_task();
     }

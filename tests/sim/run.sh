@@ -16,11 +16,11 @@ fi
 
 # At the same time, and each one's output in order
 declare -A running
-for name in io gpio uart logic; do
+for name in io gpio uart logic trigger onewire spi pwm adc; do
     node "$name.mjs" "$BUILD_DIR/dln2.uf2" > "$name.log" 2>&1 & running[$name]=$!
 done
 result=0
-for name in io gpio uart logic; do
+for name in io gpio uart logic trigger onewire spi pwm adc; do
     wait "${running[$name]}" || result=1
     cat "$name.log"
     rm "$name.log"

@@ -4,6 +4,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include "hardware/i2c.h"
 
 enum {
     I2C_BUS_OK = 0,
@@ -24,6 +25,7 @@ enum {
  * Sends all the messages to one address with a repeated start in between, and a stop only at the end. They
  * must have been checked: none of them is empty, or longer than @size. The data that is read goes to @rx.
  */
-uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us);
+uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx,
+                         uint32_t timeout_us);
 
 #endif

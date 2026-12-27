@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-2.0-only OR MIT
 obj-m := pico-io.o
-pico-io-y := core.o i2c.o adc.o gpio.o spi.o
+pico-io-y := core.o i2c.o adc.o gpio.o onewire.o pwm.o spi.o
 KERNEL ?= $(shell uname -r)
 KDIR ?= /lib/modules/$(KERNEL)/build
 

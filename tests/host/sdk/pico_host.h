@@ -14,7 +14,9 @@ typedef unsigned int uint;
 #define __unused __attribute__((unused))
 #endif
 
+#ifndef PICO_HOST
 #define PICO_HOST
+#endif
 
 #define PICO_UNIQUE_BOARD_ID_SIZE_BYTES 8
 typedef struct { uint8_t id[PICO_UNIQUE_BOARD_ID_SIZE_BYTES]; } pico_unique_board_id_t;
@@ -71,6 +73,8 @@ void adc_gpio_init(uint pin);
 void adc_select_input(uint input);
 uint16_t adc_read(void);
 static inline void adc_set_temp_sensor_enabled(bool enabled) { (void)enabled; }
+static inline void adc_run(bool on) { (void)on; }
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
 static inline void sleep_us(uint64_t us) { (void)us; }
 void gpio_put(uint pin, bool value);
 
@@ -78,7 +82,9 @@ void gpio_put(uint pin, bool value);
 static inline uint32_t clock_get_hz(int clock) { (void)clock; return 100000000; }
 
 typedef int i2c_inst_t;
-#define i2c_default ((i2c_inst_t *)0)
+#define i2c0 ((i2c_inst_t *)4)
+#define i2c1 ((i2c_inst_t *)8)
+#define i2c_default i2c0
 static inline uint i2c_init(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
 static inline uint i2c_set_baudrate(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
 static inline void i2c_deinit(i2c_inst_t *i2c) { (void)i2c; }

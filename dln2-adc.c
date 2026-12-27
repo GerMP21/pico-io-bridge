@@ -13,6 +13,7 @@
 #include <stdio.h>
 #include "pico/stdlib.h"
 #include "hardware/adc.h"
+#include "adc-stream.h"
 #include "dln2.h"
 
 #define LOG1    //printf
@@ -29,13 +30,19 @@
 #define DLN2_ADC_CHANNEL_GET_ALL_VAL    DLN2_ADC_CMD(0x0B)
 #define DLN2_ADC_CHANNEL_SET_CFG        DLN2_ADC_CMD(0x0C)
 #define DLN2_ADC_CONDITION_MET_EV       DLN2_ADC_CMD(0x10)
-// Only for linux/pico-io. It is not from the DLN-2 adapter.
+// Only for linux/pico-io. They are not from the DLN-2 adapter.
 #define DLN2_ADC_PICO_READ              DLN2_ADC_CMD(0x40)
+#define DLN2_ADC_PICO_START             DLN2_ADC_CMD(0x41)  // struct dln2_adc_start
+#define DLN2_ADC_PICO_STOP              DLN2_ADC_CMD(0x42)
+#define DLN2_ADC_PICO_SAMPLES_EV        DLN2_ADC_CMD(0x43)  // struct dln2_adc_samples
 
 // The ADC has the pins, a third of the supply of the board in GP29, and the temperature
 #define DLN2_ADC_PICO_SUPPLY            3
 #define DLN2_ADC_PICO_TEMPERATURE       4
 #define DLN2_ADC_PICO_SAMPLES           16
+// 50,000 conversions per second in total
+#define DLN2_ADC_MIN_CYCLES             960
+#define DLN2_ADC_MAX_CYCLES             65536
 
 #define DLN2_ADC_EVENT_NONE         0
 #define DLN2_ADC_EVENT_ALWAYS       5
@@ -272,9 +279,126 @@ static bool dln2_adc_pico_read(struct dln2_slot *slot)
     return dln2_response_u16(slot, (sum + DLN2_ADC_PICO_SAMPLES / 2) / DLN2_ADC_PICO_SAMPLES);
 }
 
+struct dln2_adc_start {
+    uint8_t port;
+    uint8_t inputs;     // a bit for each one, up to the temperature
+    uint32_t cycles;    // of 48 MHz, for each conversion
+} TU_ATTR_PACKED;
+
+struct dln2_adc_samples {
+    uint32_t number;    // of the first one, since the start. What is missing was lost
+    uint16_t values[120];
+} TU_ATTR_PACKED;
+
+static uint8_t dln2_adc_inputs;     // zero while it doesn't record
+static uint8_t dln2_adc_inputs_count;
+static uint32_t dln2_adc_sent, dln2_adc_sent_at;
+
+static void dln2_adc_free_inputs(uint8_t inputs)
+{
+    for (uint i = 0; i < DLN2_ADC_NUM_CHANNELS; i++) {
+        if (inputs & 1 << i)
+            dln2_pin_free(26 + i, DLN2_MODULE_ADC);
+    }
+    if (inputs & 1 << DLN2_ADC_PICO_TEMPERATURE)
+        adc_set_temp_sensor_enabled(false);
+}
+
+void dln2_adc_disconnect(void)
+{
+    if (!dln2_adc_inputs)
+        return;
+    adc_stream_stop();
+    dln2_adc_free_inputs(dln2_adc_inputs);
+    dln2_adc_inputs = 0;
+}
+
+static bool dln2_adc_pico_start(struct dln2_slot *slot)
+{
+    struct dln2_adc_start cmd;
+
+    DLN2_VERIFY_COMMAND_SIZE(slot, sizeof(cmd));
+    memcpy(&cmd, dln2_slot_header_data(slot), sizeof(cmd));
+    if (cmd.port)
+        return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
+    if (!cmd.inputs || cmd.inputs >> (DLN2_ADC_PICO_TEMPERATURE + 1))
+        return dln2_response_error(slot, DLN2_RES_INVALID_CHANNEL_NUMBER);
+    if (cmd.cycles < DLN2_ADC_MIN_CYCLES || cmd.cycles > DLN2_ADC_MAX_CYCLES)
+        return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
+
+    for (uint i = 0; i < DLN2_ADC_NUM_CHANNELS; i++) {
+        int res = cmd.inputs & 1 << i ? dln2_pin_request(26 + i, DLN2_MODULE_ADC) : 0;
+        if (res) {
+            dln2_adc_free_inputs(cmd.inputs & ((1 << i) - 1));
+            return dln2_response_error(slot, res);
+        }
+    }
+    adc_init();
+    for (uint i = 0; i < DLN2_ADC_PICO_TEMPERATURE; i++) {
+        if (cmd.inputs & 1 << i)
+            adc_gpio_init(26 + i);
+    }
+    if (cmd.inputs & 1 << DLN2_ADC_PICO_TEMPERATURE)
+        adc_set_temp_sensor_enabled(true);
+    busy_wait_us_32(cmd.inputs & 1 << DLN2_ADC_PICO_TEMPERATURE ? 1000 : 20);
+
+    dln2_adc_inputs = cmd.inputs;
+    dln2_adc_inputs_count = __builtin_popcount(cmd.inputs);
+    dln2_adc_sent = 0;
+    dln2_adc_sent_at = time_us_32();
+    adc_stream_start(cmd.inputs, cmd.cycles);
+    return dln2_response(slot, 0);
+}
+
+void dln2_adc_task(void)
+{
+    if (!dln2_adc_inputs)
+        return;
+
+    // The last ones can still be on their way to the memory
+    uint32_t arrived = adc_stream_count(), waiting = arrived - dln2_adc_sent;
+    waiting = waiting < 2 ? 0 : waiting - 2;
+    if (waiting > ADC_STREAM_SAMPLES - 64) {
+        // The board was busy with something else. The rest are the newest ones, from the first input.
+        dln2_adc_sent += (waiting - ADC_STREAM_SAMPLES / 2) / dln2_adc_inputs_count * dln2_adc_inputs_count;
+        waiting = arrived - 2 - dln2_adc_sent;
+    }
+
+    // Always all the inputs of each time. A slow recording isn't kept until the message is full.
+    const uint most = sizeof(((struct dln2_adc_samples *)0)->values) / sizeof(uint16_t);
+    uint32_t len = MIN(waiting, most) / dln2_adc_inputs_count * dln2_adc_inputs_count;
+    if (!len || (len < most && time_us_32() - dln2_adc_sent_at < 10000))
+        return;
+    struct dln2_slot *slot = dln2_get_slot();
+    if (!slot)
+        return;
+
+    struct dln2_header *hdr = dln2_slot_header(slot);
+    struct dln2_adc_samples *event = dln2_slot_header_data(slot);
+    hdr->size = sizeof(*hdr) + sizeof(event->number) + len * sizeof(uint16_t);
+    hdr->id = DLN2_ADC_PICO_SAMPLES_EV;
+    hdr->echo = 0;
+    hdr->handle = DLN2_HANDLE_EVENT;
+    event->number = dln2_adc_sent;
+    for (uint32_t i = 0; i < len; i++)
+        event->values[i] = adc_stream_sample(dln2_adc_sent + i);
+    dln2_adc_sent += len;
+    dln2_adc_sent_at = time_us_32();
+    dln2_queue_slot_in(slot);
+}
+
 bool dln2_handle_adc(struct dln2_slot *slot)
 {
     struct dln2_header *hdr = dln2_slot_header(slot);
+
+    if (hdr->id == DLN2_ADC_PICO_STOP) {
+        DLN2_VERIFY_COMMAND_SIZE(slot, 1);
+        dln2_adc_disconnect();
+        return dln2_response(slot, 0);
+    }
+    // Any other reading would mix with the ones of the recording
+    if (dln2_adc_inputs)
+        return dln2_response_error(slot, DLN2_RES_FAIL);
 
     switch (hdr->id) {
     case DLN2_ADC_GET_CHANNEL_COUNT:
@@ -304,6 +428,8 @@ bool dln2_handle_adc(struct dln2_slot *slot)
         return dln2_adc_channel_set_cfg(slot);
     case DLN2_ADC_PICO_READ:
         return dln2_adc_pico_read(slot);
+    case DLN2_ADC_PICO_START:
+        return dln2_adc_pico_start(slot);
     default:
         LOG1("ADC command not supported: 0x%04x\n", hdr->id);
         return dln2_response_error(slot, DLN2_RES_COMMAND_NOT_SUPPORTED);

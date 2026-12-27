@@ -17,14 +17,20 @@ foreach(name dln2 dln2-rs485)
         dln2.c
         dln2-pin.c
         dln2-gpio.c
+        dln2-onewire.c
+        onewire.c
+        dln2-pwm.c
+        pwm-out.c
         dln2-i2c.c
         i2c-bus.c
         dln2-spi.c
         dln2-adc.c
+        adc-stream.c
         cdc-uart.c
         pio-uart.c
         logic/capture.c
         logic/sump.c
+        logic/trigger.c
         i2c-at24.c
         i2c-at24-flash.c
     )
@@ -41,9 +47,11 @@ foreach(name dln2 dln2-rs485)
         tinyusb_device
         hardware_adc
         hardware_dma
+        hardware_exception
         hardware_gpio
         hardware_i2c
         hardware_pio
+        hardware_pwm
         hardware_spi
     )
 

@@ -24,6 +24,8 @@ $ make -C tests/host emulator
 # tests/host/check_logic.py
 ```
 
+With names, `check_linux.py` only does those checks: `i2c`, `second-i2c`, `spi`, `chip-selects`, `gpio`, `onewire`, `pwm`, `adc`, `adc-recording`, `uart` and `uart-errors`. `check_logic.py` has two parts, `captures` and `triggers`.
+
 It passed with Linux 7.0 of Ubuntu.
 
 `check_logic.py` does the same with the logic analyzer and `sigrok-cli`. Its pins are a counter, so every sample can be checked.
@@ -35,8 +37,8 @@ $ ./build.sh
 $ tests/sim/run.sh
 ```
 
-Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the I2C, ADC and GPIO commands of `linux/pico-io`, GPIO interrupts, the logic analyzer with its PIO and DMA, and the serial ports made with the PIO, against a UART with its own clock. It needs Node.js.
+Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the commands of `linux/pico-io`, GPIO interrupts, 1-Wire against thermometers with the fastest and the slowest times that they can have, the chip selects of SPI, PWM, the recordings of the ADC, the logic analyzer with its PIO, DMA and triggers, and the serial ports made with the PIO, against a UART with its own clock. It needs Node.js.
 
 ## What none of them proves
 
-Electricity, the real clocks, and the real timing. The hardware of the RP2040 is only proved as the simulator imitates it, and SPI and the first two serial ports not even that. The Python tests in `tests` need a real Pico.
+Electricity, the real clocks, and the real timing. The hardware of the RP2040 is only proved as the simulator imitates it, and the data of SPI and the first two serial ports not even that. The Python tests in `tests` need a real Pico.

@@ -10,7 +10,7 @@ What a program needs to know to offer this board as a bridge. **Read [Functions]
 |---|---|
 | USB identifier | `1d50:6170` |
 | Serial number | Unique, from the flash memory of the Pico |
-| `bcdDevice` | `0014`. **Refuse older ones**: see [Versions](#versions) |
+| `bcdDevice` | `0015`. **Refuse the ones older than `0014`**, and see [Versions](#versions) |
 
 ## What must be installed
 
@@ -20,6 +20,7 @@ What a program needs to know to offer this board as a bridge. **Read [Functions]
 | I2C, GPIO, ADC | `linux/60-pico-usb-io-board.rules` in `/etc/udev/rules.d`, or in `/usr/lib/udev/rules.d` for a package |
 | SPI | The same, and the module `linux/pico-io` |
 | I2C with another clock or a repeated start, ADC with 12 bits, and GPIO with every edge, pull resistors and debouncing | The same as SPI |
+| 1-Wire, PWM, the second I2C, more SPI chips, recording the ADC | The same as SPI |
 
 - **The rule** gives the board to the driver `dln2`, which only knows the identifier of another adapter, also in Linux 7.0.
 - **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It also takes the place of `i2c-dln2`, `dln2-adc` and `gpio-dln2` in this board, and of no other one. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-io`. It uses clang if the kernel was built with it.
@@ -30,7 +31,11 @@ What a program needs to know to offer this board as a bridge. **Read [Functions]
 | Bus | Node, below the USB device | Pins |
 |---|---|---|
 | I2C | `:1.0/dln2-i2c*/i2c-*` | SDA GP4, SCL GP5 |
+| Second I2C | The same. Its name is `pico-i2c2-*` | SDA GP6, SCL GP7 |
 | SPI | `:1.0/dln2-spi*/…/spidev*.0` | MISO GP16, CS GP17, SCK GP18, MOSI GP19 |
+| More SPI chips | `…/spidev*.1`, `.2` and `.3` | CS GP20, GP21, GP22 |
+| 1-Wire | `/sys/bus/w1/devices/<name>`, with the name in `:1.0/dln2-gpio*/onewire_master` | GP11 |
+| PWM | `:1.0/dln2-gpio*/pwm/pwmchip*` | GP2, GP3, GP10 |
 | GPIO | `:1.0/dln2-gpio*/gpiochip*` | The number of the line is the one of the GP |
 | ADC | `:1.0/dln2-adc*/iio:device*` | Channels 0 to 2 are GP26 to GP28 |
 | UART | `:1.1/tty/ttyACM*` | TX GP0, RX GP1 |
@@ -41,6 +46,21 @@ What a program needs to know to offer this board as a bridge. **Read [Functions]
 The serial ports are interfaces 1, 3, 5 and 7, so a program that numbers them by interface will not call them 0 to 3.
 
 **All the pins are 3.3 V. 5 V destroys them.**
+
+### What is off until it is asked for
+
+These are written by root, and go back to off each time that the board is connected. All of it was seen.
+
+| | File, below the USB device | Values |
+|---|---|---|
+| 1-Wire | `:1.0/dln2-gpio*/onewire` | `0`, `1` |
+| Second I2C | `:1.0/dln2-i2c*/second_bus` | `0`, `1` |
+| More SPI chips | `:1.0/dln2-spi*/extra_chip_selects` | A list, such as `1-2` or `1,3`. An empty one turns them off |
+| PWM | `export` of its `pwmchip` | The channel |
+
+- A pin in use as GPIO gives `EBUSY`. Once turned on, the pin gives `EBUSY` as GPIO.
+- If the file doesn't exist, the firmware or the module is older than 0.15.
+- The [README](README.md#use-from-linux) has the udev rules that turn them on at each connection.
 
 ## Limits
 
@@ -75,11 +95,34 @@ Always:
 
 - **It needs external pull-up resistors.** The firmware doesn't turn on the ones of the Pico.
 
+**The second bus** has the same limits and errors. Turning it off waits until no program has its node open.
+
+### SPI
+
+- **Each extra CS needs an external pull-up resistor**, of about 10 kΩ. Until it is turned on, its pin has a pull-down, so without the resistor that chip is selected and answers over the others. Turn on every chip that is connected before using any.
+- Turned off, the pin becomes an input with a pull-up.
+
+### 1-Wire
+
+- **Turning it on sends nothing, and Linux doesn't look for devices by itself**, unlike in its other buses. A program decides when: `w1_master_search` with 1 looks once, and `w1_master_add` adds a device by its number without sending a search.
+- **Reading `temperature` writes to the bus**: a command to measure and another one to read. If the program tells reads from writes, this isn't only a read.
+- A device needs its supply pin connected. There is no strong pull-up for parasite power, nor overdrive.
+- 85000 means that the thermometer never measured.
+
+### PWM
+
+- **It drives the circuit, and can move something.** Treat `enable` as a write that needs permission, and the pins as outputs of 3.3 V.
+- **It goes on after the program that started it ends**, until `enable` is 0, `unexport`, or the disconnection. A program that is responsible for it must turn it off itself.
+- The period goes from 20 ns to 167,114,250 ns. Outside it gives `EINVAL`. The period and the pulse are rounded down to what the board can do: 20 ms are 19.99996 ms.
+- Channels 0 and 1 share the period. A different one while the other is on gives `EBUSY`.
+- In the RS-485 firmware, channels 0 and 2 give `EBUSY`.
+
 ### GPIO
 
 - There are 29 lines. GP23 and GP24 are used by the Pico, and GP25 is its LED, which can only be an output.
 - GP4, GP5 and GP17 belong to I2C and SPI while the driver is loaded.
 - **GP16, GP18 and GP19 are free while SPI is idle**, because the driver turns it off after a moment. A program that takes them as GPIO makes SPI fail. Don't offer them as GPIO if SPI is offered.
+- GP2, GP3, GP6, GP7, GP10, GP11 and GP20 to GP22 are free until [what they can do](#what-is-off-until-it-is-asked-for) is turned on.
 - GP0, GP1, GP8, GP9 and GP12 to GP15 are free until their serial port is opened for the first time. Then they stay taken until the board is disconnected. If GPIO took them before, the serial port opens but moves nothing, because USB has no way to say it.
 - Inputs have a pull-down resistor unless the program asks for something else.
 
@@ -109,7 +152,13 @@ With `dln2`:
 
 The file `name` says which driver it has: `dln2-adc`, or `pico-adc` with the module.
 
-- **`pico-adc`** has 4096 steps, and each voltage has its own scale, in the millivolts that IIO uses: `in_voltage0_scale` is 0.805664062. `in_voltage3` is the supply of the board, and `in_temp` the temperature of the chip. A pin in use as GPIO gives `EBUSY`. Each reading is the average of 16. It has no buffer, and so no node in `/dev`.
+- **`pico-adc`** has 4096 steps, and each voltage has its own scale, in the millivolts that IIO uses: `in_voltage0_scale` is 0.805664062. `in_voltage3` is the supply of the board, and `in_temp` the temperature of the chip. A pin in use as GPIO gives `EBUSY`. Each reading is the average of 16. Its node in `/dev` only gives recordings.
+- **Recordings**, only with `pico-adc`, use the buffer of IIO. Seen without losing any sample at 50,000 per second.
+  - `sampling_frequency` is how many times per second all the chosen channels are read, from 1 to 50,000. Multiplied by the channels it must be from 733 to 50,000, or `buffer/enable` gives `EINVAL`. It gives `EBUSY` if a pin is in use as GPIO.
+  - Each value is `le:u12/16>>0`, in the order of the channels, with the temperature after them. If `in_timestamp_en` is on, the time follows in the next multiple of 8 bytes.
+  - **The times are made from the clock of the board**, so they are even, and a gap in them is exactly what was lost. The first one is when the computer asked for it, some milliseconds early at most.
+  - The board keeps 2048 samples while it does something else: 41 ms at the highest speed. An I2C transfer of 100 ms made it lose some, and the kernel log said it.
+  - While it records, any other reading of the ADC gives `EBUSY`.
 - **`dln2-adc`** has 1024 steps. Its scale is in a file called `scale`, not `in_voltage_scale`, and it is wrong: it says 0.003222656, which are volts. Ignore it and use 3300 / 1024 mV for each step.
 - **Interpres needs a change for either:** `adc.rs` takes for granted 1024 steps, and that a scale of 1 mV or less is unknown.
 
@@ -130,9 +179,10 @@ The file `name` says which driver it has: `dln2-adc`, or `pico-adc` with the mod
 
 It is the last serial port, `:1.9/tty/ttyACM*`, and works while everything else does. **It isn't a serial port of the circuit, so don't offer it as one.** The file `interface` of `:1.9` says `Logic analyzer`. It watches GP0 to GP15 without taking them, so it can also show the I2C and the serial ports of the board.
 
-- `sigrok-cli` 0.7.2 uses it with `--driver ols:conn=/dev/ttyACM4`, where that is the port `:1.9`. Seen with captures of up to 200,000 samples at 100 MHz and 100,000 with 16 channels, where every sample was right.
+- `sigrok-cli` 0.7.2 uses it with `--driver ols:conn=/dev/ttyACM4`, where that is the port `:1.9`. Seen with captures of up to 200,000 samples at 100 MHz and 100,000 with 16 channels, where every sample was right. The most is 221,760, or 110,880 with 16 channels.
 - The names of the channels are `0` to `15`, without a `D`.
-- `--show` announces rates up to 200 MHz, triggers and compression, because the driver says it for every analyzer. **Don't offer them:** the board doesn't answer, and `sigrok-cli` waits forever. It does the same if the board lost samples, so every capture needs a time limit: the duration of the capture, and 5 seconds more.
+- `--show` announces rates up to 200 MHz and compression, because the driver says it for every analyzer. **Don't offer them:** the board doesn't answer, and `sigrok-cli` waits forever. It does the same if the board lost samples, so every capture needs a time limit: the duration of the capture, and 5 seconds more.
+- **Triggers** work since 0.15: `--triggers 4=0,5=1`, with `captureratio` as the percentage from before. Only the levels `0` and `1`, all at once. Up to 20 MHz with channels 0 to 7 or 8 to 15, and 10 MHz with both groups; above that nothing arrives. The time limit must include how long the trigger can take, because "it hasn't happened" and "it failed" look the same.
 - Offer only rates that divide 100 MHz exactly. The driver rounds the others and only says it with `-l 3`.
 - Nothing arrives until the capture ends, so there is no progress to show.
 - Only one program can use the port, and its access is the one of `ttyACM*`, not the one of a USB device.
@@ -168,12 +218,14 @@ This compiles nowhere yet. What that table can't express, and must be decided th
 3. The direction of RS-485 depends on the firmware, which only the product name tells.
 4. This is the first bridge that announces edges, which `gpio.rs` says that none can. The label of the chip says if all of them arrive.
 5. GP16, GP18 and GP19 must not be offered as GPIO.
-6. A `bcdDevice` older than `0014` must be refused.
+6. A `bcdDevice` older than `0014` must be refused, and what is new in `0015` not offered with `0014`.
 7. `logic.rs` always uses the driver `fx2lafw` and the USB address. The analyzer needs `ols` and the serial port `:1.9`, which must not appear as a UART.
 8. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
+9. 1-Wire, PWM and recordings have no protocol there. PWM needs permission and a declared voltage, because it drives the circuit. 1-Wire needs permission too, also to read a temperature.
+10. A board can have two I2C buses and four SPI chips, so one of each can't be taken for granted.
 
 `tests/host/emulator` can replace the board in its `tests/vm`.
 
 ## Versions
 
-**0.14 is the first one that is fit for this.** 0.13 was never released, and doesn't report the errors of the serial ports. With 0.12 and older, SPI transfers in both directions, some I2C reads and the serial ports fail. The [changelog](CHANGELOG.md) has the details.
+**0.14 is the first one that is fit for this**, and 0.15 adds 1-Wire, PWM, the second I2C, more SPI chips, recordings of the ADC and triggers. Neither has been released. 0.13 was never released, and doesn't report the errors of the serial ports. With 0.12 and older, SPI transfers in both directions, some I2C reads and the serial ports fail. The [changelog](CHANGELOG.md) has the details.

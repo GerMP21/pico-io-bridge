@@ -3,7 +3,7 @@
 """Uses every bus of the emulator through the drivers of Linux. Run it as root, in a virtual machine.
 
 It needs the modules vhci-hcd, dln2 and its functions, cdc-acm, spidev and linux/pico-io, and udev with
-linux/60-pico-usb-io-board.rules. See README.md.
+linux/60-pico-usb-io-board.rules. See README.md. With names, such as spi and onewire, it only checks those.
 """
 import ctypes
 import errno
@@ -29,6 +29,8 @@ PATTERNS = {
     'uart2': '/sys/bus/usb/devices/*:1.5/tty/ttyACM*',
     'uart3': '/sys/bus/usb/devices/*:1.7/tty/ttyACM*',
 }
+# What the emulator says
+LOG = '/tmp/pico-emulator.log'
 UARTS = ('uart0', 'uart1', 'uart2', 'uart3')
 
 
@@ -181,6 +183,60 @@ def check_pico_i2c(fd, name):
         assert messages(*wrong) == errno.errorcode[errno.EOPNOTSUPP], wrong
 
 
+def check_second_i2c(found):
+    path = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-i2c*/second_bus')[0]
+
+    def write(text):
+        try:
+            with open(path, 'w') as file:
+                file.write(text)
+        except OSError as error:
+            return errno.errorcode[error.errno]
+        subprocess.run(['udevadm', 'settle'])
+        with open(path) as file:
+            return file.read().strip()
+
+    def buses():
+        return {os.path.basename(name) for name in glob.glob(PATTERNS['i2c'])}
+
+    assert buses() == {found['i2c']}
+    chip = opened(found['gpio'])
+    line = gpio_line(chip, 7, INPUT)
+    assert write('1') == 'EBUSY'
+    os.close(line)
+    os.close(gpio_line(chip, 6, INPUT))     # it isn't left half taken
+    for again in range(2):
+        assert write('1') == '1' and write('1') == '1'
+        name, = buses() - {found['i2c']}
+        assert lengths_that_fail(lambda pin: gpio_line(chip, pin, INPUT), (6, 7)) == {6: 'EBUSY', 7: 'EBUSY'}
+        first, second = opened(found['i2c']), opened(name)
+        # The same address in both
+        i2c(first, 0x50, b'\0first')
+        i2c(second, 0x50, b'\0second')
+        assert i2c(first, 0x50, b'\0', 5) == b'first' and i2c(second, 0x50, b'\0', 6) == b'second'
+        data = os.urandom(255)
+        i2c(second, 0x50, b'\0' + data)
+        assert i2c(second, 0x50, b'\0', 255) == data and i2c(first, 0x50, b'\0', 5) == b'first'
+        clocks = [f'/sys/bus/i2c/devices/{bus}/bus_frequency' for bus in (found['i2c'], name)]
+        with open(clocks[0]) as file:
+            before = file.read()
+        with open(clocks[1], 'w') as file:
+            file.write('1000000')
+        assert [open(clock).read() for clock in clocks] == [before, '1000000\n']
+        opened.all.remove(first), opened.all.remove(second)
+        os.close(first), os.close(second)
+        assert write('0') == '0' and buses() == {found['i2c']}
+        os.close(gpio_line(chip, 6, INPUT))
+    assert write('1') == '1'                # it is on when the board is disconnected
+
+
+def spi_transfer(fd, data):
+    out, into = ctypes.create_string_buffer(data, len(data)), ctypes.create_string_buffer(len(data))
+    fcntl.ioctl(fd, 0x40206b00, struct.pack('QQIIHBBBBBB', ctypes.addressof(out), ctypes.addressof(into),
+                                           len(data), 1000000, 0, 8, 0, 0, 0, 0, 0))
+    return into.raw
+
+
 def check_spi(found):
     fd = opened(found['spi'])
 
@@ -329,6 +385,153 @@ def check_gpio_module(found):
     opened.close()
 
 
+def check_chip_selects(found):
+    """The ones that are GPIO until they are asked for. Each chip of the emulator answers in its own way."""
+    path = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-spi*/extra_chip_selects')[0]
+
+    def write(text):
+        try:
+            with open(path, 'w') as file:
+                file.write(text)
+        except OSError as error:
+            return errno.errorcode[error.errno]
+        subprocess.run(['udevadm', 'settle'])
+        with open(path) as file:
+            return file.read().strip()
+
+    def chips():
+        return sorted(os.path.basename(name) for name in glob.glob(PATTERNS['spi']))
+
+    bus = found['spi'][:-1]
+    assert chips() == [bus + '0']
+    for wrong in ('0', '4', '0-3', 'one', '9'):
+        assert write(wrong) in ('EINVAL', 'ERANGE'), wrong
+    chip = opened(found['gpio'])
+    line = gpio_line(chip, 21, INPUT)
+    assert write('2') == 'EBUSY' and chips() == [bus + '0']
+    os.close(line)
+    assert write('1-3') == '1-3' and chips() == [bus + str(cs) for cs in range(4)]
+    assert lengths_that_fail(lambda pin: os.close(gpio_line(chip, pin, INPUT)) is None, (20, 21, 22)) == {
+        pin: 'EBUSY' for pin in (20, 21, 22)}
+    files = [opened(bus + str(cs)) for cs in range(4)]
+    for cs in (0, 1, 2, 3, 1, 0, 3, 0):
+        assert spi_transfer(files[cs], bytes(range(256)) * 2) == bytes(i ^ cs for i in range(256)) * 2, cs
+    # Turning one off while a program has it
+    assert write('1,3') == '1,3' and chips() == [bus + str(cs) for cs in (0, 1, 3)]
+    assert lengths_that_fail(lambda _: spi_transfer(files[2], b'1'), [1]) == {1: 'ESHUTDOWN'}
+    assert spi_transfer(files[3], b'abc') == bytes(i ^ 3 for i in b'abc')
+    os.close(gpio_line(chip, 21, INPUT))
+    assert write('\n') == '' and chips() == [bus + '0']
+    assert spi_transfer(files[0], b'abc') == b'abc'
+    os.close(gpio_line(chip, 20, INPUT))
+
+
+def check_onewire(found):
+    path = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-gpio*/onewire')[0]
+
+    def read(name):
+        with open(name) as file:
+            return file.read().strip()
+
+    def write(name, text):
+        try:
+            with open(name, 'w') as file:
+                file.write(text)
+            return 'ok'
+        except OSError as error:
+            return errno.errorcode[error.errno]
+
+    def devices():
+        return sorted(os.path.basename(name) for name in glob.glob('/sys/bus/w1/devices/28-*'))
+
+    def resets():
+        with open(LOG) as file:
+            return file.read().count('1-Wire reset')
+
+    def wait(condition, seconds=5):
+        end = time.monotonic() + seconds
+        while not condition() and time.monotonic() < end:
+            time.sleep(0.05)
+        return condition()
+
+    assert read(path) == '0' and read(path + '_master') == ''
+    chip = opened(found['gpio'])
+    line = gpio_line(chip, 11, INPUT)
+    assert write(path, '1') == 'EBUSY'
+    os.close(line)
+    assert write(path, '1') == 'ok' and read(path) == '1'
+    assert lengths_that_fail(lambda pin: gpio_line(chip, pin, INPUT), [11]) == {11: 'EBUSY'}
+    master = f'/sys/bus/w1/devices/{read(path + "_master")}/'
+    print('  the bus is', master)
+    # Linux would look for devices every ten seconds
+    time.sleep(12)
+    assert read(master + 'w1_master_search') == '0' and devices() == [] and resets() == 0, resets()
+
+    # One by its number, without looking for it
+    numbers = ['28-040302' + '0164ff', '28-060504030201']
+    assert write(master + 'w1_master_add', numbers[1]) == 'ok' and wait(lambda: devices() == numbers[1:]), devices()
+    before = resets()
+    temperature = f'/sys/bus/w1/devices/{numbers[1]}/temperature'
+    assert wait(lambda: os.path.exists(temperature)), 'w1_therm did not take it'
+    assert read(temperature) == '21500' and resets() > before, read(temperature)
+    # Looks for them once
+    assert write(master + 'w1_master_search', '1') == 'ok' and wait(lambda: devices() == numbers), devices()
+    assert wait(lambda: read(master + 'w1_master_search') == '0')
+    values = {number: read(f'/sys/bus/w1/devices/{number}/temperature') for number in numbers}
+    print(' ', values)
+    assert values == {numbers[0]: '-10125', numbers[1]: '21500'}
+
+    assert write(path, '0') == 'ok' and read(path) == '0' and devices() == []
+    os.close(gpio_line(chip, 11, INPUT))
+    # It is on when the board is disconnected
+    assert write(path, '1') == 'ok'
+    master = f'/sys/bus/w1/devices/{read(path + "_master")}/'
+    assert write(master + 'w1_master_search', '-1') == 'ok' and wait(lambda: devices() == numbers)
+
+
+def check_pwm(found):
+    root = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-gpio*/pwm/pwmchip*/')[0]
+    print('  the chip is', root)
+
+    def write(name, text):
+        try:
+            with open(root + name, 'w') as file:
+                file.write(str(text))
+            return 'ok'
+        except OSError as error:
+            return errno.errorcode[error.errno]
+
+    def said():
+        with open(LOG) as file:
+            return [line[4:].strip() for line in file if line.startswith('PWM')]
+
+    with open(root + 'npwm') as file:
+        assert file.read() == '3\n'
+    chip = opened(found['gpio'])
+    line = gpio_line(chip, 2, INPUT)
+    assert write('export', 0) == 'EBUSY'
+    os.close(line)
+    assert write('export', 0) == 'ok' and write('export', 1) == 'ok' and write('export', 2) == 'ok'
+    assert lengths_that_fail(lambda pin: gpio_line(chip, pin, INPUT), (2, 3, 10)) == dict.fromkeys((2, 3, 10), 'EBUSY')
+    # The first signal is of a servo
+    assert write('pwm0/period', 20000000) == 'ok' and write('pwm0/duty_cycle', 1500000) == 'ok' and said() == []
+    assert write('pwm0/enable', 1) == 'ok' and said() == ['GP2 1499780 ns of 19999960'], said()
+    assert write('pwm0/duty_cycle', 0) == 'ok' and said()[-1] == 'GP2 0 ns of 19999960'
+    # GP3 has the same counter, and GP10 its own
+    assert write('pwm1/period', 1000) == 'ok' and write('pwm1/enable', 1) == 'EBUSY'
+    assert write('pwm1/period', 20000000) == 'ok' and write('pwm1/enable', 1) == 'ok'
+    assert write('pwm0/period', 1000) == 'EBUSY'
+    assert write('pwm2/period', 1000) == 'ok' and write('pwm2/polarity', 'inversed') == 'ok'
+    assert write('pwm2/duty_cycle', 1000) == 'ok' and write('pwm2/enable', 1) == 'ok'
+    assert said()[-1] == 'GP10 1000 ns of 1000 inverted'
+    assert write('pwm2/enable', 0) == 'ok' and said()[-1] == 'GP10 stays high'
+    assert write('pwm2/period', 19) == 'EINVAL' or write('pwm2/enable', 1) == 'EINVAL'
+    assert write('pwm0/enable', 0) == 'ok' and said()[-1] == 'GP2 stays low'
+    assert write('unexport', 0) == 'ok' and said()[-1] == 'GP2 free'
+    os.close(gpio_line(chip, 2, INPUT))
+    # GP3 has a signal when the board is disconnected
+
+
 def check_gpio(found):
     chip = opened(found['gpio'])
 
@@ -414,6 +617,85 @@ def check_adc(found):
         assert file.read().strip() == '1024'
 
 
+def check_adc_recording(found):
+    root = f'/sys/bus/iio/devices/{found["adc"]}/'
+    names = {0: 'in_voltage0', 1: 'in_voltage1', 2: 'in_voltage2', 3: 'in_voltage3', 4: 'in_temp'}
+
+    def write(name, text):
+        try:
+            with open(root + name, 'w') as file:
+                file.write(str(text))
+            return 'ok'
+        except OSError as error:
+            return errno.errorcode[error.errno]
+
+    def read(name):
+        with open(root + name) as file:
+            return file.read().strip()
+
+    def record(inputs, hz, during=lambda: None, seconds=0.6):
+        for number, name in names.items():
+            assert write(f'scan_elements/{name}_en', int(number in inputs)) == 'ok'
+        assert write('scan_elements/in_timestamp_en', 1) == 'ok'
+        assert write('sampling_frequency', hz) == 'ok' and read('sampling_frequency') == str(hz)
+        assert write('buffer/length', 65536) == 'ok'
+        before = time.time_ns()
+        result = write('buffer/enable', 1)
+        if result != 'ok':
+            return result
+        fd = os.open('/dev/' + found['adc'], os.O_RDONLY | os.O_NONBLOCK)
+        time.sleep(seconds / 2)
+        during()
+        time.sleep(seconds / 2)
+        size = (len(inputs) * 2 + 7) // 8 * 8 + 8
+        data = bytearray()
+        while True:
+            try:
+                data += os.read(fd, size * 1024)
+            except BlockingIOError:
+                break
+        assert write('buffer/enable', 0) == 'ok'
+        os.close(fd)
+        scans = [struct.unpack_from(f'<{len(inputs)}H', data, at) + struct.unpack_from('<q', data, at + size - 8)
+                 for at in range(0, len(data), size)]
+        assert abs(scans[0][-1] - before) < 1e9
+        return scans
+
+    assert read('scan_elements/in_voltage0_type') == 'le:u12/16>>0'
+    for inputs, hz in (([0], 50000), ([0, 1, 2, 3, 4], 10000), ([1, 4], 1000), ([2], 733)):
+        cycles = round(48e6 / (hz * len(inputs)))
+        scans = record(inputs, hz)
+        print(f'  {len(inputs)} channels, {hz} Hz: {len(scans)} scans')
+        # Nothing is lost, each value is of its channel, and the times are the ones of the board
+        assert abs(len(scans) / (0.6 * hz) - 1) < 0.15, len(scans)
+        for n, scan in enumerate(scans):
+            assert scan[:-1] == tuple(i << 9 | n & 511 for i in inputs), (n, scan)
+            assert abs(scan[-1] - scans[0][-1] - n * cycles * len(inputs) * 1000 / 48) <= 1, (n, scan)
+
+    # While it records nobody can read the ADC in another way, and the rest of the board works
+    def during():
+        assert lengths_that_fail(lambda _: read('in_voltage0_raw'), [1]) == {1: 'EBUSY'}
+        assert lengths_that_fail(lambda pin: gpio_line(opened(found['gpio']), pin, INPUT), [26]) == {26: 'EBUSY'}
+        assert lengths_that_fail(lambda _: i2c(opened(found['i2c']), 0x53, b'\0'), [1]) == {1: 'ENXIO'}
+    scans = record([0], 50000, during)
+    gaps = [(b[-1] - a[-1]) / 20000 for a, b in zip(scans, scans[1:]) if b[-1] - a[-1] > 20001]
+    print('  lost during a long I2C transfer:', gaps)
+    # The board was busy for 100 ms and the ring has 41, so some are missing, and the times say how many
+    assert len(gaps) == 1 and 2000 < gaps[0] < 6000
+    assert all(scan[0] == round((scan[-1] - scans[0][-1]) / 20000) & 511 for scan in scans)
+    assert read('in_voltage0_raw') == '1024'
+
+    # What can't be done
+    assert record([0, 1], 50000) == 'EINVAL' and record([0], 732) == 'EINVAL' and record([], 1000) == 'EINVAL'
+    assert write('sampling_frequency', 0) == 'EINVAL' and write('sampling_frequency', 50001) == 'EINVAL'
+    line = gpio_line(opened(found['gpio']), 27, INPUT)
+    assert record([0, 1], 1000) == 'EBUSY'
+    os.close(line)
+    os.close(gpio_line(opened(found['gpio']), 26, INPUT))
+    # It is recording when the board is disconnected
+    assert write('sampling_frequency', 1000) == 'ok' and write('buffer/enable', 1) == 'ok'
+
+
 def check_uart(found):
     for name in UARTS:
         for size in (5, 64, 5000):
@@ -488,30 +770,42 @@ def check_uart_errors(found):
         opened.close()
 
 
-def main():
+CHECKS = {
+    'i2c': ('i2c', check_i2c), 'second-i2c': ('i2c', check_second_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
+    'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'pwm': ('gpio', check_pwm),
+    'adc': ('adc', check_adc),
+    'adc-recording': ('adc', check_adc_recording),
+    'uart': ('uart0', check_uart), 'uart-errors': ('uart1', check_uart_errors),
+}
+
+
+ONLY_MODULE = ('second-i2c', 'onewire', 'pwm', 'adc-recording')
+
+
+def main(chosen):
     failures = 0
+    assert not set(chosen) - CHECKS.keys(), f'the checks are {", ".join(CHECKS)}'
     # The second time, the board is connected again
     for connection in (1, 2):
-        emulator = subprocess.Popen([os.path.join(HERE, 'emulator')])
+        with open(LOG, 'w') as log:
+            emulator = subprocess.Popen([os.path.join(HERE, 'emulator')], stderr=log)
         try:
             found = nodes()
             print(f'connection {connection}:', found, flush=True)
             missing = PATTERNS.keys() - found.keys()
             failures += len(missing)
-            for bus, check in (('i2c', check_i2c), ('spi', check_spi), ('gpio', check_gpio),
-                               ('adc', check_adc), ('uart0', check_uart),
-                               ('uart1', check_uart_errors)):
-                if bus not in PATTERNS:
+            for name, (bus, check) in CHECKS.items():
+                if bus not in PATTERNS or (chosen and name not in chosen) or (name in ONLY_MODULE and not MODULE):
                     continue
                 if bus not in found:
                     print(bus, 'MISSING')
                     continue
                 try:
-                    print(bus, flush=True)
+                    print(name, flush=True)
                     check(found)
                 except (AssertionError, OSError):
                     failures += 1
-                    print(f'{bus} FAILED:', traceback.format_exc(limit=-1).strip().splitlines()[-1][:600])
+                    print(f'{name} FAILED:', traceback.format_exc(limit=-1).strip().splitlines()[-1][:600])
                 finally:
                     opened.close()
         finally:
@@ -527,4 +821,4 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

@@ -3,6 +3,7 @@
  * Runs the protocol code of the firmware on the computer, without a Pico. It sends the messages
  * that the Linux drivers dln2, i2c-dln2 and spi-dln2 send, and checks what those drivers check.
  */
+#include <stdlib.h>
 #include "tusb.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
@@ -10,6 +11,9 @@
 #include "dln2.h"
 #include "cdc-uart.h"
 #include "pio-uart.h"
+#include "onewire.h"
+#include "pwm-out.h"
+#include "logic/trigger.h"
 
 #define CMD(module, id) (((module) << 8) | (id))
 #define EP_OUT 0x09
@@ -92,9 +96,9 @@ int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size
     wire_len = len;
     return len;
 }
-uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
+uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
 {
-    (void)timeout_us;
+    (void)timeout_us; (void)i2c;
     memcpy(wire, messages, size);
     wire_len = size;
     memset(rx, 0x5a, 256);
@@ -106,7 +110,35 @@ void gpio_init(uint pin) { (void)pin; }
 void gpio_set_dir(uint pin, bool out) { (void)pin; (void)out; }
 void gpio_set_function(uint pin, int func) { (void)pin; (void)func; }
 void pico_get_unique_board_id(pico_unique_board_id_t *id) { memset(id, 0, sizeof(*id)); }
-bool dln2_handle_gpio(struct dln2_slot *slot) { return dln2_response(slot, 0); }
+bool dln2_handle_gpio(struct dln2_slot *slot) { return dln2_handle_onewire(slot); }
+void gpio_set_pulls(uint pin, bool up, bool down) { (void)pin; (void)up; (void)down; }
+
+/* 1-Wire: each bit comes back, and tests/sim has the devices */
+static int onewire_bits[8], onewire_count;
+static bool onewire_on;
+void pwm_out_set(uint8_t pin, uint8_t divider, uint16_t count, uint16_t high, bool inverted)
+{ (void)pin; (void)divider; (void)count; (void)high; (void)inverted; }
+void pwm_out_hold(uint8_t pin, bool level) { (void)pin; (void)level; }
+void pwm_out_release(uint8_t pin) { (void)pin; }
+void onewire_start(uint8_t pin) { CHECK(pin == 11 && !onewire_on); onewire_on = true; onewire_count = 0; }
+void onewire_stop(void) { CHECK(onewire_on); onewire_on = false; }
+bool onewire_is_idle(void) { return !onewire_count; }
+void onewire_reset(void) { CHECK(onewire_on); onewire_bits[0] = 0; onewire_bits[1] = 1; onewire_count = 2; }
+bool onewire_put(bool bit)
+{
+    if (onewire_count == 4)
+        return false;
+    onewire_bits[onewire_count++] = bit;
+    return true;
+}
+int onewire_get(void)
+{
+    if (!onewire_count)
+        return -1;
+    int bit = onewire_bits[0];
+    memmove(onewire_bits, onewire_bits + 1, --onewire_count * sizeof(int));
+    return bit;
+}
 bool dln2_handle_adc(struct dln2_slot *slot) { return dln2_response(slot, 0); }
 
 /* Sends a message as the host does, and returns the size of the reply, or -1 if there was none */
@@ -117,7 +149,8 @@ static int transfer(uint16_t handle, uint16_t id, const uint8_t *data, size_t le
     uint8_t msg[1024];
     struct dln2_header hdr = { .size = sizeof(hdr) + len, .id = id, .echo = 7, .handle = handle };
     memcpy(msg, &hdr, sizeof(hdr));
-    memcpy(msg + sizeof(hdr), data, len);
+    if (len)
+        memcpy(msg + sizeof(hdr), data, len);
 
     in_len = 0;
     for (size_t sent = 0; sent < hdr.size && !in_len;) {
@@ -158,6 +191,10 @@ static void spi_message(uint8_t *msg, uint16_t len)
 static void test_spi(void)
 {
     uint8_t msg[4 + 256];
+    // As the driver does when it starts
+    CHECK(transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x44), (uint8_t[]){ 0 }, 1) == 12 && REPLY_SIZE == 4);
+    transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x38), (uint8_t[]){ 0, 0x0f }, 2);
+    CHECK(RESULT == 0);
     for (uint len = 1; len <= 256; len++) {
         spi_message(msg, len);
         int size = transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x1a), msg, 4 + len);
@@ -184,6 +221,72 @@ static void test_spi(void)
     spi_message(msg, 256);
     CHECK(transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x1b), msg, 4) == 12 + 256);
     CHECK(RESULT == 0 && REPLY_SIZE == 256 && REPLY_DATA[255] == 0x5a);
+}
+
+// A command is answered later, and the computer can leave before that
+static void test_onewire(void)
+{
+    uint8_t msg[2 + 64] = { 0, 2 }, on = 1;
+    size_t free_slots = 0;
+
+    transfer(DLN2_HANDLE_GPIO, CMD(DLN2_MODULE_GPIO, 0x50), &on, 1);
+    CHECK(RESULT == 0 && onewire_on);
+    for (int i = 0; i < 64; i++)
+        msg[2 + i] = i * 5;
+    for (int again = 0; again < 40; again++) {
+        CHECK(transfer(DLN2_HANDLE_GPIO, CMD(DLN2_MODULE_GPIO, 0x52), msg, sizeof(msg)) == -1);
+        // Another one meanwhile is refused
+        CHECK(transfer(DLN2_HANDLE_GPIO, CMD(DLN2_MODULE_GPIO, 0x51), NULL, 0) == 10 && RESULT != 0);
+        while (!in_len || in_len == 10)
+            dln2_onewire_task(), free_slots++;
+        CHECK(in_len == 10 + 64 && !memcmp(in_buf + 10, msg + 2, 64) && free_slots < 100000);
+        dln2_xfer_in(in_len);
+    }
+    CHECK(transfer(DLN2_HANDLE_GPIO, CMD(DLN2_MODULE_GPIO, 0x52), msg, sizeof(msg)) == -1);
+    dln2_init(0, EP_OUT, EP_IN);
+    CHECK(!onewire_on);
+    in_len = 0;
+    for (int i = 0; i < 1000; i++)
+        dln2_onewire_task();
+    CHECK(!in_len);
+    transfer(DLN2_HANDLE_GPIO, CMD(DLN2_MODULE_GPIO, 0x51), NULL, 0);
+    CHECK(RESULT != 0);
+}
+
+// Against the simplest way, with random samples, masks, stages and pieces
+static void test_trigger(void)
+{
+    static uint8_t buffer[512] __attribute__((aligned(4)));
+
+    srand(1);
+    for (int again = 0; again < 20000; again++) {
+        uint8_t bytes = 1 + rand() % 2;
+        struct trigger trigger = { .stages = 1 + rand() % TRIGGER_STAGES }, slow;
+        // Few different values, so that they are often right, and often only almost
+        for (size_t i = 0; i < sizeof(buffer); i++)
+            buffer[i] = rand() % 4 ? (uint8_t[]){ 0, 1, 0x80, 0xff }[rand() % 4] : rand();
+        for (int i = 0; i < TRIGGER_STAGES; i++) {
+            trigger.match[i].mask = (rand() % 3 ? 0xffff : rand()) & (bytes == 1 ? 0xff : 0xffff);
+            trigger.match[i].value = (rand() % 2 ? buffer[rand() % 256] * 0x0101 : rand()) & trigger.match[i].mask;
+        }
+        slow = trigger;
+        uint32_t start = rand() % 128 * bytes, expected = start;
+        for (; expected < sizeof(buffer); expected += bytes) {
+            uint16_t sample = buffer[expected] | (bytes == 2 ? buffer[expected + 1] << 8 : 0);
+            if ((sample & slow.match[slow.stage].mask) == slow.match[slow.stage].value && ++slow.stage == slow.stages)
+                break;
+        }
+        for (uint32_t from = start, to = start; to < sizeof(buffer); from = to) {
+            to = from + rand() % 100 * bytes;
+            to = to < sizeof(buffer) ? to : sizeof(buffer);
+            uint32_t found = trigger_find(&trigger, buffer, bytes, from, to);
+            if (found != to || to == sizeof(buffer)) {
+                CHECK(found == expected);
+                break;
+            }
+            CHECK(expected >= to);
+        }
+    }
 }
 
 static size_t i2c_message(uint8_t *msg, uint8_t addr, uint16_t len)
@@ -340,6 +443,8 @@ void pio_uart_write(uint8_t p, uint8_t byte) { (void)p; (void)byte; CHECK(false)
 void pio_uart_set_break(uint8_t p, bool on) { (void)p; (void)on; CHECK(false); }
 void pio_uart_task(uint8_t p) { (void)p; CHECK(false); }
 void sump_open(void) { CHECK(false); }
+void sump_close(void) {}
+void dln2_adc_disconnect(void) {}
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
 void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms);
 
@@ -502,7 +607,7 @@ static void test_rs485(void)
 int main(void)
 {
     struct { const char *name; void (*run)(void); } tests[] = {
-        { "spi", test_spi }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
+        { "spi", test_spi }, { "onewire", test_onewire }, { "trigger", test_trigger }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
         { "uart errors", test_uart_errors }, { "rs485", test_rs485 },
     };
     cdc_uart_init();

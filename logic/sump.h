@@ -8,5 +8,7 @@
 void sump_task(void);
 // When a program opens the port
 void sump_open(void);
+// And when it closes it, maybe without having waited for the trigger
+void sump_close(void);
 
 #endif
