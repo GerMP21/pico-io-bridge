@@ -25,6 +25,11 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 **All the pins are 3.3 V. 5 V destroys them.**
 
 
+# Download
+
+The [releases](https://github.com/GerMP21/pico-usb-io-board/releases) have the compiled firmware, the udev rule and the kernel module. There are none yet. The last run of [Firmware](https://github.com/GerMP21/pico-usb-io-board/actions/workflows/firmware.yml) also has them, for people with a GitHub account.
+
+
 # Build
 
 It needs Git, CMake, Make, Python 3, a C and C++ compiler for the computer and another one for ARM. In Arch Linux:
@@ -82,6 +87,18 @@ Then connect the board again. The nodes belong to root unless another rule gives
 # Test
 
 [tests/host](tests/host/README.md) tests the firmware without a Pico. The Python tests in ```tests``` need one.
+
+
+# Release
+
+1. The version must be the same in ```bcdDevice``` of ```usb_descriptors.c```, in ```linux/pico-spi/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.13``` checks it.
+2. Push a tag. GitHub compiles, tests and publishes it. ```v0.13-rc.1``` makes a preliminary release:
+```
+$ git tag v0.13-rc.1
+$ git push origin v0.13-rc.1
+```
+
+A final one, such as ```v0.13```, is refused while the changelog says that the version is not released.
 
 
 # License

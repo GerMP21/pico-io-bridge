@@ -15,3 +15,5 @@ tests/host/emulator
 .*.cmd
 modules.order
 Module.symvers
+dist/
+dist-notes.md

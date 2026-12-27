@@ -23,6 +23,7 @@ Not released yet, nor tried on a real Pico. The first version of this fork; 0.12
 
 ### Added
 
+- A workflow that builds and tests the firmware, and publishes a release for each version tag.
 - `linux/60-pico-usb-io-board.rules`: gives the board to the `dln2` driver, and its SPI device to `spidev`.
 - `linux/pico-spi`: a kernel module that adds the SPI device that `spi-dln2` doesn't create.
 - `INTEGRATION.md`: what a program needs to know to use the board.
