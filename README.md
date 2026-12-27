@@ -2,15 +2,38 @@
 
 This project turns the Raspberry Pi Pico into a USB I/O Board.
 
-It implements the USB protocol used by the dln2 Linux drivers and in addition it supports 2 CDC UARTS.
+It implements the USB protocol used by the dln2 Linux drivers and in addition it has four serial ports, a logic analyzer, and [more](#what-it-has).
 
 <img src="./pinout.svg" width="70%">
 
 UART0 to UART3 in the picture are the serial ports 1 to 4. In the [RS-485](#rs-485) firmware, GP2 and GP10 control the transceivers instead of PWM.
 
-This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io-board), prepared to be used as a bridge by [Interpres](https://github.com/GerMP21/Interpres-Glossa). The [changelog](CHANGELOG.md) says what is different. The [wiki](https://github.com/notro/pico-usb-io-board/wiki) of the original project has more information.
+This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io-board), and [Why this fork exists](#why-this-fork-exists) says what is different. The [wiki](https://github.com/notro/pico-usb-io-board/wiki) of the original project has more information.
 
 > **This version hasn't been tried on a real Pico yet.** It was tested with an emulated one and the drivers of Linux 7.0.
+
+
+# Why this fork exists
+
+[Interpres](https://github.com/GerMP21/Interpres-Glossa) needs a bridge between the computer and a circuit. A Raspberry Pi Pico is enough for that, and [the original project](https://github.com/notro/pico-usb-io-board), by Noralf Trønnes, already had the best idea: to speak the protocol of an adapter that Linux knows, so that programs find normal I2C, SPI, GPIO, ADC and serial devices. This fork keeps that idea, and most of its design.
+
+It exists for three reasons:
+
+1. **Some things failed with the drivers of Linux.** SPI transfers in both directions, I2C and SPI reads of some lengths, and serial ports whose program lowers DTR.
+2. **The drivers of Linux are for another adapter**, and leave out much of what the Pico can do. They don't create any SPI device, and have a fixed I2C clock and an ADC of 10 bits. This fork has a kernel module of its own, ```pico-io```, for this board.
+3. **The Pico can do much more by itself**, without adding any other board.
+
+| | Original, 0.12 | This fork |
+|---|---|---|
+| I2C | One bus, 100 kHz | Two, up to 1 MHz, with a repeated start |
+| SPI | Linux creates no device for it, and transfers in both directions fail | Works, with up to four chips |
+| Serial ports | 2 | 4, which count reception errors, and a firmware for RS-485 |
+| GPIO | Inputs and outputs. Linux loses fast edges | Every edge, pull resistors and debouncing |
+| ADC | 10 bits | 12 bits, the supply, the temperature, and continuous recording |
+| 1-Wire, PWM, logic analyzer | No | Yes |
+| Tests | With a real Pico | Also without one, with the drivers of Linux and in a simulator |
+
+Most of that needs the module, and [Functions](#functions) says what works without it. The tests of the original run on a real Pico, and **this fork hasn't been tried on one yet**. The [changelog](CHANGELOG.md) has every change.
 
 
 # What it has
