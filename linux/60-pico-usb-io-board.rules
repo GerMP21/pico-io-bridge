@@ -1,16 +1,22 @@
 # SPDX-License-Identifier: CC0-1.0
 #
-# Gives the Pico USB I/O Board to the drivers of Linux. The serial ports don't need it.
+# Gives the Pico USB I/O Board to the drivers of Linux.
+
+# ModemManager must not look for a modem in the serial ports, because it would send bytes to the circuit
+ACTION!="remove", SUBSYSTEM=="tty", ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6170", \
+  ENV{ID_MM_DEVICE_IGNORE}="1", ENV{ID_MM_PORT_IGNORE}="1"
+ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1d50", ATTR{idProduct}=="6170", \
+  ENV{ID_MM_DEVICE_IGNORE}="1"
 
 # The dln2 driver only knows the identifiers of the original DLN-2 adapter. It keeps the ones that it is
 # given until it is unloaded, so they are only written once. Only the vendor specific interface (class ff)
 # is for it. The others belong to cdc_acm.
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="ff", \
   ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6170", \
-  RUN{builtin}+="kmod load dln2 pico-spi", \
+  RUN{builtin}+="kmod load dln2 pico-io", \
   RUN+="/bin/sh -c 'cd /sys/bus/usb/drivers/dln2 && { grep -q ^1d50.6170 new_id || echo 1d50 6170 ff > new_id; }'"
 
-# The device that the pico-spi module adds, and no other SPI device, is for spidev
+# The device that the pico-io module adds, and no other SPI device, is for spidev
 ACTION=="add", SUBSYSTEM=="spi", DRIVER=="", ENV{MODALIAS}=="spi:pico-spi", \
   ATTR{driver_override}="spidev", ATTR{[subsystem/spi]drivers_probe}="%k", \
   RUN{builtin}+="kmod load spidev"

@@ -1,8 +1,35 @@
 # Changelog
 
+## 0.14
+
+Not released yet, nor tried on a real Pico.
+
+### Added
+
+- **UART:** two more serial ports, in GP12 to GP15, made with the PIO.
+- **UART:** framing errors, parity errors, overruns and received breaks are reported to Linux, which counts them.
+- **Logic analyzer:** 16 channels and up to 100 MHz, for `sigrok-cli` and PulseView. It works at the same time as the rest, in a port of its own.
+- **I2C:** clocks from 50 kHz to 1 MHz, a repeated start between a write and a read, and a different error for each problem. It needs the kernel module.
+- **ADC:** 12 bits, the right scale, the temperature of the chip and the supply of the board. It needs the kernel module.
+- **GPIO:** every edge arrives with its direction, instead of a few of the fast ones. Also pull resistors, debouncing, reading the real level of an output, changing several lines at the same instant, and names for the lines. It needs the kernel module.
+- **RS-485:** a second firmware, `dln2-rs485.uf2`, controls the direction of a transceiver in the first two serial ports.
+
+### Fixed
+
+- **GPIO:** a pulse shorter than the reaction of the firmware was lost, and now both of its edges are announced. Up to 1024 edges wait for the computer, instead of 32.
+- **UART:** a break can be sent. Current versions of Linux refused, because the ports didn't announce it.
+
+### Changed
+
+- **SPI:** the fastest clock is 50 MHz, instead of 62.5, because the Pico runs at 100 MHz for the logic analyzer.
+- **Linux:** the kernel module `linux/pico-spi` is now `linux/pico-io`, which does more. Remove the old one.
+- **Linux:** the udev rules tell ModemManager to ignore the serial ports, so that it doesn't send bytes to the circuit.
+- **UART:** RX has a pull-up resistor, so a port with nothing connected doesn't receive an endless break.
+- **UART:** a received break is no longer also a zero sent by the board, because Linux adds it.
+
 ## 0.13
 
-Not released yet, nor tried on a real Pico. The first version of this fork; 0.12 is the last one of [the original project](https://github.com/notro/pico-usb-io-board).
+Never released, nor tried on a real Pico. The first version of this fork; 0.12 is the last one of [the original project](https://github.com/notro/pico-usb-io-board).
 
 ### Fixed
 

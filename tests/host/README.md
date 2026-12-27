@@ -14,15 +14,29 @@ Sends to the firmware the messages that the Linux drivers send, and checks the r
 
 `check_linux.py` runs it, uses every bus through its device node, disconnects it and does it again.
 
-**Use a virtual machine.** It needs root and loads kernel modules. It also needs `linux/60-pico-usb-io-board.rules`, the `pico-spi` module and the modules `vhci-hcd`, `dln2`, `cdc-acm` and `spidev`.
+**Use a virtual machine.** It needs root and loads kernel modules. It also needs `linux/60-pico-usb-io-board.rules`, the `pico-io` module and the modules `vhci-hcd`, `dln2`, `cdc-acm` and `spidev`.
 
 ```
 $ ./build.sh    # the first time, because it downloads TinyUSB
 $ make -C tests/host emulator
 # modprobe vhci-hcd
 # tests/host/check_linux.py
+# tests/host/check_logic.py
 ```
 
 It passed with Linux 7.0 of Ubuntu.
 
-**What it doesn't prove:** electricity, clocks, timing, interrupts, or the USB hardware of the RP2040. The Python tests in `tests` need a real Pico.
+`check_logic.py` does the same with the logic analyzer and `sigrok-cli`. Its pins are a counter, so every sample can be checked.
+
+## In a simulated RP2040
+
+```
+$ ./build.sh
+$ tests/sim/run.sh
+```
+
+Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the I2C, ADC and GPIO commands of `linux/pico-io`, GPIO interrupts, the logic analyzer with its PIO and DMA, and the serial ports made with the PIO, against a UART with its own clock. It needs Node.js.
+
+## What none of them proves
+
+Electricity, the real clocks, and the real timing. The hardware of the RP2040 is only proved as the simulator imitates it, and SPI and the first two serial ports not even that. The Python tests in `tests` need a real Pico.

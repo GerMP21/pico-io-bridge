@@ -8,6 +8,7 @@ gpio_pulse
 !gpio_pulse/
 *.o
 tests/host/test_host
+tests/host/test_host_rs485
 tests/host/emulator
 *.ko
 *.mod
@@ -17,3 +18,5 @@ modules.order
 Module.symvers
 dist/
 dist-notes.md
+tests/sim/node_modules/
+tests/sim/bootrom.*

@@ -13,9 +13,12 @@
 #include "bsp/board.h"
 #include "tusb.h"
 #include "pico/stdlib.h"
+#include "hardware/clocks.h"
 
 #include "dln2.h"
 #include "cdc-uart.h"
+#include "logic/capture.h"
+#include "logic/sump.h"
 //#include "i2c-at24.h"
 
 // pico_enable_stdio_uart in CMakeList.txt
@@ -36,12 +39,18 @@ struct dln2_i2c_device *i2c_devices[] = {
 
 int main(void)
 {
+    // For the logic analyzer. The SDK leaves the clock of SPI and UART at 48 MHz, and USB has its own.
+    set_sys_clock_khz(CAPTURE_CLOCK_HZ / 1000, true);
+    clock_configure(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS, CAPTURE_CLOCK_HZ, CAPTURE_CLOCK_HZ);
+
     uint32_t unavail_pins = (1 << 29) | /* IP Used in ADC mode (ADC3) to measure VSYS/3 */
                             (1 << 24) | /* IP VBUS sense - high if VBUS is present, else low */
                             (1 << 23);  /* OP Controls the on-board SMPS Power Save pin */
     dln2_pin_set_available(~unavail_pins);
 
+    cdc_uart_init();
     dln2_gpio_init();
+    capture_init();
 //    dln2_i2c_set_devices(i2c_devices);
 
     board_init();
@@ -54,6 +63,7 @@ int main(void)
         tud_task();
         dln2_gpio_task();
         cdc_uart_task();
+        sump_task();
     }
 
     return 0;

@@ -6,8 +6,10 @@
 #include "tusb.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
+#include "i2c-bus.h"
 #include "dln2.h"
 #include "cdc-uart.h"
+#include "pio-uart.h"
 
 #define CMD(module, id) (((module) << 8) | (id))
 #define EP_OUT 0x09
@@ -19,11 +21,26 @@ static int failures;
 /* USB: remembers the transfer that the firmware asked for on each endpoint */
 static uint8_t *out_buf, *in_buf;
 static size_t out_len, in_len;
+static uint8_t notification[16];
+static size_t notification_len;
+static bool notification_busy;
+
+bool usbd_edpt_claim(uint8_t rhport, uint8_t ep)
+{
+    (void)rhport;
+    CHECK(ep == USBD_CDC_0_EP_CMD);
+    return !notification_busy;
+}
 
 bool usbd_edpt_xfer(uint8_t rhport, uint8_t ep, uint8_t *buf, uint16_t len)
 {
     (void)rhport;
-    if (ep == EP_OUT) {
+    if (ep == USBD_CDC_0_EP_CMD) {
+        CHECK(!notification_busy);
+        memcpy(notification, buf, len);
+        notification_len = len;
+        notification_busy = true;
+    } else if (ep == EP_OUT) {
         out_buf = buf;
         out_len = len;
     } else {
@@ -75,7 +92,16 @@ int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size
     wire_len = len;
     return len;
 }
-void gpio_put(uint pin, bool value) { (void)pin; (void)value; }
+uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
+{
+    (void)timeout_us;
+    memcpy(wire, messages, size);
+    wire_len = size;
+    memset(rx, 0x5a, 256);
+    return addr == 0x50 ? I2C_BUS_OK : I2C_BUS_NO_ADDRESS;
+}
+static bool pins[32];
+void gpio_put(uint pin, bool value) { pins[pin] = value; }
 void gpio_init(uint pin) { (void)pin; }
 void gpio_set_dir(uint pin, bool out) { (void)pin; (void)out; }
 void gpio_set_function(uint pin, int func) { (void)pin; (void)func; }
@@ -195,10 +221,59 @@ static void test_i2c(void)
     CHECK(RESULT == DLN2_RES_I2C_MASTER_SENDING_ADDRESS_FAILED);
 }
 
+/* The commands of linux/pico-io */
+static uint pico_i2c(const void *messages, size_t size)
+{
+    uint8_t msg[300] = { 0, 0x50 };
+    memcpy(msg + 2, messages, size);
+    wire_len = 0;
+    transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x41), msg, 2 + size);
+    return RESULT;
+}
+
+static void test_pico_i2c(void)
+{
+    uint8_t port = 0, msg[300] = { 0 };
+    #define FREQUENCY(hz) (transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x40), \
+                                    (uint8_t[]){ 0, (hz) & 255, (hz) >> 8 & 255, (hz) >> 16, 0 }, 5), RESULT)
+
+    // Nothing works before it is enabled
+    transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x02), &port, 1);
+    CHECK(FREQUENCY(400000) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\1\200", 2) == DLN2_RES_INVALID_VALUE);
+    transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x01), &port, 1);
+    CHECK(RESULT == 0);
+
+    CHECK(FREQUENCY(400000) == 0 && !memcmp(REPLY_DATA - 2, "\x80\x1a\x06\0", 4));
+    CHECK(FREQUENCY(50000) == 0 && FREQUENCY(1000000) == 0);
+    CHECK(FREQUENCY(49999) == DLN2_RES_INVALID_VALUE && FREQUENCY(1000001) == DLN2_RES_INVALID_VALUE);
+
+    // The longest write, and then the longest read
+    msg[1] = 1;
+    memset(msg + 2, 0x33, 256);
+    msg[258] = 0;
+    msg[259] = 0x81;
+    CHECK(pico_i2c(msg, 260) == 0 && wire_len == 260 && !memcmp(wire, msg, 260));
+    CHECK(REPLY_DATA[-2] == 0 && REPLY_DATA[-1] == 0x5a && REPLY_DATA[254] == 0x5a);
+    CHECK(transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x41), "\0\x51\1\200", 4) == 11);
+    CHECK(RESULT == 0 && REPLY_DATA[-2] == I2C_BUS_NO_ADDRESS);
+
+    // Nothing, half a message, an empty one, one longer than the command, and too much to read
+    CHECK(pico_i2c("", 0) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\1", 1) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\0\0", 2) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\0\200", 2) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\2\0x", 3) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\1\201", 2) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\0\201\1\200", 4) == DLN2_RES_INVALID_VALUE);
+    CHECK(wire_len == 0);
+}
+
 /* Serial ports. The circuit sends `circuit`, and the host receives `host`. */
-uart_inst_t fake_uarts[2] = { { 0 }, { 1 } };
+uart_inst_t fake_uarts[4] = { { 0 }, { 1 }, { 2 }, { 3 } };
 static bool dtr[2];
-static char circuit[4096], host[4096], from_host[16], sent[16];
+static uint32_t circuit[4096];
+static char host[4096], from_host[16], sent[16];
 static size_t circuit_len, circuit_read, host_len, from_host_len, from_host_read, sent_len, tx_room;
 
 bool tud_ready(void) { return true; }
@@ -227,10 +302,46 @@ uint32_t tud_cdc_n_write_flush(uint8_t itf) { (void)itf; return 0; }
 bool tud_cdc_n_write_clear(uint8_t itf) { (void)itf; host_len = 0; tx_room = CFG_TUD_CDC_TX_BUFSIZE; return true; }
 bool uart_is_readable(uart_inst_t *u) { return !u->number && circuit_read < circuit_len; }
 bool uart_is_writable(uart_inst_t *u) { (void)u; return true; }
-char uart_getc(uart_inst_t *u) { (void)u; return circuit[circuit_read++]; }
-void uart_putc_raw(uart_inst_t *u, char c) { (void)u; sent[sent_len++] = c; }
+uint32_t uart_read_data(uart_inst_t *u) { (void)u; return circuit[circuit_read++]; }
+uint uart_set_baudrate(uart_inst_t *u, uint baud) { (void)u; return baud; }
+static bool in_break, sending;
+void uart_set_break(uart_inst_t *u, bool on) { (void)u; in_break = on; }
+bool uart_is_sending(uart_inst_t *u) { (void)u; return sending; }
+uint32_t tud_cdc_n_available(uint8_t itf) { return itf ? 0 : from_host_len - from_host_read; }
 
+// The timer that turns off the driver of RS-485
+static repeating_timer_t *timer;
+static repeating_timer_callback_t timer_callback;
+static bool no_timers;
+bool add_repeating_timer_us(int64_t us, repeating_timer_callback_t callback, void *data, repeating_timer_t *t)
+{
+    (void)us; (void)data;
+    if (no_timers)
+        return false;
+    CHECK(!timer);
+    timer = t;
+    timer_callback = callback;
+    return true;
+}
+static void timer_fires(void)
+{
+    if (timer && !timer_callback(timer))
+        timer = NULL;
+}
+void uart_putc_raw(uart_inst_t *u, char c) { (void)u; CHECK(pins[UART0_DE_PIN] == CDC_UART_RS485); sent[sent_len++] = c; sending = true; }
+
+// The emulator and the simulator use the ports of the PIO
+void pio_uart_init(uint8_t p, uint8_t tx, uint8_t rx, uint32_t baud) { (void)p; (void)tx; (void)rx; (void)baud; CHECK(false); }
+void pio_uart_set_format(uint8_t p, uint32_t b, uint8_t d, uint8_t s, uint8_t y) { (void)p; (void)b; (void)d; (void)s; (void)y; CHECK(false); }
+bool pio_uart_is_readable(uint8_t p) { (void)p; CHECK(false); return false; }
+uint32_t pio_uart_read_data(uint8_t p) { (void)p; CHECK(false); return 0; }
+bool pio_uart_is_writable(uint8_t p) { (void)p; CHECK(false); return false; }
+void pio_uart_write(uint8_t p, uint8_t byte) { (void)p; (void)byte; CHECK(false); }
+void pio_uart_set_break(uint8_t p, bool on) { (void)p; (void)on; CHECK(false); }
+void pio_uart_task(uint8_t p) { (void)p; CHECK(false); }
+void sump_open(void) { CHECK(false); }
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
+void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms);
 
 static void set_lines(bool on)
 {
@@ -243,7 +354,7 @@ static void circuit_sends(size_t len, char first)
     circuit_read = 0;
     circuit_len = len;
     for (size_t i = 0; i < len; i++)
-        circuit[i] = first + i;
+        circuit[i] = (uint8_t)(first + i);
 }
 
 static void run(void)
@@ -280,7 +391,7 @@ static void test_uart(void)
     CHECK(host_len == 40 && circuit_read == 40);
     tx_room = 100;
     run();
-    CHECK(host_len == 100 && !memcmp(host, circuit, 100));
+    CHECK(host_len == 100 && host[0] == 0 && host[99] == 99);
 
     // What arrived while the port was closed is not given to the next program
     host_len = 9;
@@ -294,11 +405,107 @@ static void test_uart(void)
     CHECK(host_len == 3 && !memcmp(host, "pqr", 3));
 }
 
+static void test_uart_errors(void)
+{
+    // Every kind, and a byte with two. Each message tells one of each kind.
+    const uint32_t arrives[] = {
+        'a', 'b' | CDC_UART_FRAMING_ERROR, 'c' | CDC_UART_FRAMING_ERROR, 'd' | CDC_UART_PARITY_ERROR | CDC_UART_OVERRUN_ERROR,
+        CDC_UART_BREAK_ERROR | CDC_UART_FRAMING_ERROR | CDC_UART_PARITY_ERROR, 'e',
+    };
+    const uint8_t first[] = { 0xa1, 0x20, 0, 0, 1, 0, 2, 0, 0x74, 0 }, second[] = { 0xa1, 0x20, 0, 0, 1, 0, 2, 0, 0x10, 0 };
+
+    tx_room = CFG_TUD_CDC_TX_BUFSIZE;
+    host_len = 0;
+    memcpy(circuit, arrives, sizeof(arrives));
+    circuit_read = 0;
+    circuit_len = 6;
+    notification_len = 0;
+    run();
+    CHECK(host_len == 5 && !memcmp(host, "abcde", 5));
+    CHECK(notification_len == 10 && !memcmp(notification, first, 10));
+    // It waits until the host reads the first one
+    notification_busy = false;
+    notification_len = 0;
+    run();
+    CHECK(notification_len == 10 && !memcmp(notification, second, 10));
+    notification_busy = false;
+    notification_len = 0;
+    run();
+    CHECK(notification_len == 0);
+
+    // The errors of when the port was closed are not of the next program
+    notification_busy = true;
+    circuit[0] = 'x' | CDC_UART_FRAMING_ERROR;
+    circuit_read = 0;
+    circuit_len = 1;
+    run();
+    set_lines(false);
+    set_lines(true);
+    notification_busy = false;
+    run();
+    CHECK(notification_len == 0);
+}
+
+static void host_sends(const char *text)
+{
+    from_host_read = sent_len = 0;
+    from_host_len = strlen(text);
+    memcpy(from_host, text, from_host_len);
+    run();
+}
+
+static void test_rs485(void)
+{
+    if (!CDC_UART_RS485) {
+        CHECK(!dln2_pin_is_requested(UART0_DE_PIN, DLN2_MODULE_UART));
+        return;
+    }
+    sending = false;
+    timer_fires();
+    CHECK(!pins[UART0_DE_PIN]);
+    // GPIO can't take the pin
+    CHECK(dln2_pin_request(UART0_DE_PIN, DLN2_MODULE_GPIO) == DLN2_RES_PIN_IN_USE);
+
+    // The driver stays on until the last stop bit
+    host_sends("one");
+    CHECK(sent_len == 3 && pins[UART0_DE_PIN]);
+    timer_fires();
+    CHECK(pins[UART0_DE_PIN]);
+    sending = false;
+    timer_fires();
+    CHECK(!pins[UART0_DE_PIN] && !timer);
+    host_sends("two");
+    CHECK(sent_len == 3 && pins[UART0_DE_PIN]);
+    sending = false;
+    timer_fires();
+    CHECK(!pins[UART0_DE_PIN]);
+
+    // Nothing is sent if nobody could turn the driver off, and it isn't lost
+    no_timers = true;
+    host_sends("wait");
+    CHECK(sent_len == 0 && !pins[UART0_DE_PIN]);
+    no_timers = false;
+    run();
+    CHECK(sent_len == 4);
+    sending = false;
+    timer_fires();
+
+    // A break
+    tud_cdc_send_break_cb(0, 0xffff);
+    timer_fires();
+    CHECK(in_break && pins[UART0_DE_PIN]);
+    tud_cdc_send_break_cb(0, 0);
+    timer_fires();
+    CHECK(!in_break && !pins[UART0_DE_PIN]);
+}
+
 int main(void)
 {
     struct { const char *name; void (*run)(void); } tests[] = {
-        { "spi", test_spi }, { "i2c", test_i2c }, { "uart", test_uart },
+        { "spi", test_spi }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
+        { "uart errors", test_uart_errors }, { "rs485", test_rs485 },
     };
+    cdc_uart_init();
     for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
         printf("%s\n", tests[i].name);
         dln2_init(0, EP_OUT, EP_IN);

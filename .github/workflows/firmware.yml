@@ -35,10 +35,12 @@ jobs:
       - run: ./build.sh
       - name: Test the protocol
         run: make -C tests/host test
+      - name: Test I2C, the ADC and the logic analyzer in a simulated RP2040
+        run: tests/sim/run.sh
       - name: Build the emulator
         run: make -C tests/host emulator
       - name: Build the kernel module
-        run: make -C linux/pico-spi && make -C linux/pico-spi clean
+        run: make -C linux/pico-io && make -C linux/pico-io clean
       - name: Package
         run: ./package.sh "$TAG"
         env:

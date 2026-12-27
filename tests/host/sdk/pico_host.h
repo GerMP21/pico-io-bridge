@@ -14,6 +14,8 @@ typedef unsigned int uint;
 #define __unused __attribute__((unused))
 #endif
 
+#define PICO_HOST
+
 #define PICO_UNIQUE_BOARD_ID_SIZE_BYTES 8
 typedef struct { uint8_t id[PICO_UNIQUE_BOARD_ID_SIZE_BYTES]; } pico_unique_board_id_t;
 void pico_get_unique_board_id(pico_unique_board_id_t *id);
@@ -42,6 +44,12 @@ bool gpio_get(uint pin);
 bool gpio_get_out_level(uint pin);
 bool gpio_get_dir(uint pin);
 void gpio_pull_down(uint pin);
+void gpio_set_pulls(uint pin, bool up, bool down);
+uint32_t gpio_get_all(void);
+void gpio_put_masked(uint32_t mask, uint32_t values);
+uint32_t time_us_32(void);
+static inline void gpio_pull_up(uint pin) { (void)pin; }
+static inline void busy_wait_us_32(uint32_t us) { (void)us; }
 void gpio_set_function(uint pin, int func);
 enum gpio_function gpio_get_function(uint pin);
 void gpio_set_irq_enabled(uint pin, uint32_t events, bool enabled);
@@ -50,6 +58,8 @@ void gpio_set_irq_callback(gpio_irq_callback_t callback);
 static inline void irq_set_enabled(uint number, bool enabled) { (void)number; (void)enabled; }
 static inline uint32_t save_and_disable_interrupts(void) { return 0; }
 static inline void restore_interrupts(uint32_t status) { (void)status; }
+
+#define __compiler_memory_barrier() __asm__ volatile ("" : : : "memory")
 
 typedef struct { int64_t period; } repeating_timer_t;
 typedef bool (*repeating_timer_callback_t)(repeating_timer_t *timer);
@@ -60,15 +70,17 @@ void adc_init(void);
 void adc_gpio_init(uint pin);
 void adc_select_input(uint input);
 uint16_t adc_read(void);
+static inline void adc_set_temp_sensor_enabled(bool enabled) { (void)enabled; }
 static inline void sleep_us(uint64_t us) { (void)us; }
 void gpio_put(uint pin, bool value);
 
 #define clk_peri 0
-static inline uint32_t clock_get_hz(int clock) { (void)clock; return 125000000; }
+static inline uint32_t clock_get_hz(int clock) { (void)clock; return 100000000; }
 
 typedef int i2c_inst_t;
 #define i2c_default ((i2c_inst_t *)0)
 static inline uint i2c_init(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
+static inline uint i2c_set_baudrate(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
 static inline void i2c_deinit(i2c_inst_t *i2c) { (void)i2c; }
 int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop, uint us);
 int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop, uint us);
@@ -85,19 +97,21 @@ int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t le
 int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len);
 
 typedef struct { int number; } uart_inst_t;
-extern uart_inst_t fake_uarts[2];
+extern uart_inst_t fake_uarts[4];
 #define uart0 (&fake_uarts[0])
 #define uart1 (&fake_uarts[1])
 #define uart_get_instance(n) (&fake_uarts[n])
 enum { UART_PARITY_NONE, UART_PARITY_EVEN, UART_PARITY_ODD };
 static inline uint uart_init(uart_inst_t *u, uint baud) { (void)u; return baud; }
-static inline uint uart_set_baudrate(uart_inst_t *u, uint baud) { (void)u; return baud; }
+uint uart_set_baudrate(uart_inst_t *u, uint baud);
 static inline void uart_set_format(uart_inst_t *u, uint d, uint s, int p) { (void)u; (void)d; (void)s; (void)p; }
 static inline void uart_set_hw_flow(uart_inst_t *u, bool cts, bool rts) { (void)u; (void)cts; (void)rts; }
-static inline void uart_set_break(uart_inst_t *u, bool on) { (void)u; (void)on; }
+void uart_set_break(uart_inst_t *u, bool on);
 bool uart_is_readable(uart_inst_t *u);
 bool uart_is_writable(uart_inst_t *u);
-char uart_getc(uart_inst_t *u);
 void uart_putc_raw(uart_inst_t *u, char c);
+/* Instead of the registers */
+uint32_t uart_read_data(uart_inst_t *u);
+bool uart_is_sending(uart_inst_t *u);
 
 #endif

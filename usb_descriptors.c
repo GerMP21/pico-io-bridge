@@ -13,6 +13,8 @@
 #include <string.h>
 #include "tusb.h"
 #include "pico/unique_id.h"
+#include "cdc-uart.h"
+#include "version.h"
 
 enum string_index {
     RESERVED_IDX = 0,
@@ -21,6 +23,7 @@ enum string_index {
     SERIALNUMBER_IDX,
     DLN2_INTERFACE_NAME_IDX,
     CDC_NAME_IDX,
+    LOGIC_NAME_IDX,
 };
 
 enum interface_index {
@@ -29,6 +32,12 @@ enum interface_index {
     CDC1_DATA_IFCE,
     CDC2_CMD_IFCE,
     CDC2_DATA_IFCE,
+    CDC3_CMD_IFCE,
+    CDC3_DATA_IFCE,
+    CDC4_CMD_IFCE,
+    CDC4_DATA_IFCE,
+    CDC5_CMD_IFCE,
+    CDC5_DATA_IFCE,
     MAX_N_IFCE,
 };
 
@@ -44,7 +53,7 @@ tusb_desc_device_t const device_descriptor = {
 
     .idVendor        	= 0x1d50, // https://github.com/openmoko/openmoko-usb-oui#conditions
     .idProduct       	= 0x6170,
-    .bcdDevice       	= 0x0013,
+    .bcdDevice       	= FIRMWARE_VERSION,
 
     .iManufacturer      = MANUFACTURER_IDX,
     .iProduct           = PRODUCT_IDX,
@@ -68,6 +77,11 @@ uint8_t const *tud_descriptor_device_cb(void)
         .bInterval = 0,                                             \
     }
 
+// Offsets in TUD_CDC_DESCRIPTOR, which starts with the interface association (8 bytes), the interface (9),
+// and the header (5), call (5), ACM (4) and union (5) descriptors
+#define CDC_ACM_CAPABILITIES        (8 + 9 + 5 + 5 + 3)
+#define CDC_NOTIFICATION_INTERVAL   (8 + 9 + 5 + 5 + 4 + 5 + 6)
+
 typedef struct TU_ATTR_PACKED {
     tusb_desc_configuration_t config;
     tusb_desc_interface_t dln_interface;
@@ -75,6 +89,9 @@ typedef struct TU_ATTR_PACKED {
     tusb_desc_endpoint_t dln_bulk_in;
     uint8_t cdc1_ifce_desc[TUD_CDC_DESC_LEN];
     uint8_t cdc2_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc3_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc4_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc5_ifce_desc[TUD_CDC_DESC_LEN];
 } config_descriptor_t;
 
 static config_descriptor_t config_descriptor = {
@@ -115,10 +132,41 @@ static config_descriptor_t config_descriptor = {
             USBD_CDC_1_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
             USBD_CDC_1_EP_OUT, USBD_CDC_1_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
     },
+
+    .cdc3_ifce_desc = {
+        TUD_CDC_DESCRIPTOR(CDC3_CMD_IFCE, CDC_NAME_IDX,
+            USBD_CDC_2_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
+            USBD_CDC_2_EP_OUT, USBD_CDC_2_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
+    },
+
+    .cdc4_ifce_desc = {
+        TUD_CDC_DESCRIPTOR(CDC4_CMD_IFCE, CDC_NAME_IDX,
+            USBD_CDC_3_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
+            USBD_CDC_3_EP_OUT, USBD_CDC_3_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
+    },
+
+    .cdc5_ifce_desc = {
+        TUD_CDC_DESCRIPTOR(CDC5_CMD_IFCE, LOGIC_NAME_IDX,
+            USBD_CDC_4_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
+            USBD_CDC_4_EP_OUT, USBD_CDC_4_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
+    },
 };
 
 uint8_t const * tud_descriptor_configuration_cb(uint8_t index)
 {
+    uint8_t *ports[] = {
+        config_descriptor.cdc1_ifce_desc, config_descriptor.cdc2_ifce_desc,
+        config_descriptor.cdc3_ifce_desc, config_descriptor.cdc4_ifce_desc,
+    };
+
+    for (int i = 0; i < CDC_UARTS; i++) {
+        // Line coding and serial state, and also break, which TinyUSB doesn't announce and Linux requires
+        ports[i][CDC_ACM_CAPABILITIES] = 0x02 | 0x04;
+        // TinyUSB asks the host to read the notifications every 16 ms. Each one can only tell one error of
+        // each kind, so read them every millisecond.
+        ports[i][CDC_NOTIFICATION_INTERVAL] = 1;
+    }
+
     return (uint8_t const *)&config_descriptor;
 }
 
@@ -148,7 +196,7 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
     if (index == MANUFACTURER_IDX) {
         str = "Raspberry Pi";
     } else if (index == PRODUCT_IDX) {
-        str = "Pico USB I/O Board";
+        str = CDC_UART_RS485 ? "Pico USB I/O Board RS-485" : "Pico USB I/O Board";
     } else if (index == SERIALNUMBER_IDX) {
         pico_get_unique_board_id_string(serial, sizeof(serial));
         str = serial;
@@ -156,6 +204,8 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
         str = "DLN2";
     } else if (index == CDC_NAME_IDX) {
         str = "Pico USB CDC";
+    } else if (index == LOGIC_NAME_IDX) {
+        str = "Logic analyzer";
     } else {
         return NULL;
     }

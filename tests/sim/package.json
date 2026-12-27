@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "type": "module",
+  "license": "CC0-1.0",
+  "scripts": { "test": "./run.sh" },
+  "dependencies": { "rp2040js": "1.4.4" }
+}
