@@ -183,6 +183,53 @@ def check_pico_i2c(fd, name):
         assert messages(*wrong) == errno.errorcode[errno.EOPNOTSUPP], wrong
 
 
+def check_second_i2c(found):
+    path = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-i2c*/second_bus')[0]
+
+    def write(text):
+        try:
+            with open(path, 'w') as file:
+                file.write(text)
+        except OSError as error:
+            return errno.errorcode[error.errno]
+        subprocess.run(['udevadm', 'settle'])
+        with open(path) as file:
+            return file.read().strip()
+
+    def buses():
+        return {os.path.basename(name) for name in glob.glob(PATTERNS['i2c'])}
+
+    assert buses() == {found['i2c']}
+    chip = opened(found['gpio'])
+    line = gpio_line(chip, 7, INPUT)
+    assert write('1') == 'EBUSY'
+    os.close(line)
+    os.close(gpio_line(chip, 6, INPUT))     # it isn't left half taken
+    for again in range(2):
+        assert write('1') == '1' and write('1') == '1'
+        name, = buses() - {found['i2c']}
+        assert lengths_that_fail(lambda pin: gpio_line(chip, pin, INPUT), (6, 7)) == {6: 'EBUSY', 7: 'EBUSY'}
+        first, second = opened(found['i2c']), opened(name)
+        # The same address in both
+        i2c(first, 0x50, b'\0first')
+        i2c(second, 0x50, b'\0second')
+        assert i2c(first, 0x50, b'\0', 5) == b'first' and i2c(second, 0x50, b'\0', 6) == b'second'
+        data = os.urandom(255)
+        i2c(second, 0x50, b'\0' + data)
+        assert i2c(second, 0x50, b'\0', 255) == data and i2c(first, 0x50, b'\0', 5) == b'first'
+        clocks = [f'/sys/bus/i2c/devices/{bus}/bus_frequency' for bus in (found['i2c'], name)]
+        with open(clocks[0]) as file:
+            before = file.read()
+        with open(clocks[1], 'w') as file:
+            file.write('1000000')
+        assert [open(clock).read() for clock in clocks] == [before, '1000000\n']
+        opened.all.remove(first), opened.all.remove(second)
+        os.close(first), os.close(second)
+        assert write('0') == '0' and buses() == {found['i2c']}
+        os.close(gpio_line(chip, 6, INPUT))
+    assert write('1') == '1'                # it is on when the board is disconnected
+
+
 def spi_transfer(fd, data):
     out, into = ctypes.create_string_buffer(data, len(data)), ctypes.create_string_buffer(len(data))
     fcntl.ioctl(fd, 0x40206b00, struct.pack('QQIIHBBBBBB', ctypes.addressof(out), ctypes.addressof(into),
@@ -602,10 +649,13 @@ def check_uart_errors(found):
 
 
 CHECKS = {
-    'i2c': ('i2c', check_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
+    'i2c': ('i2c', check_i2c), 'second-i2c': ('i2c', check_second_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
     'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'adc': ('adc', check_adc),
     'uart': ('uart0', check_uart), 'uart-errors': ('uart1', check_uart_errors),
 }
+
+
+ONLY_MODULE = ('second-i2c', 'onewire')
 
 
 def main(chosen):
@@ -621,7 +671,7 @@ def main(chosen):
             missing = PATTERNS.keys() - found.keys()
             failures += len(missing)
             for name, (bus, check) in CHECKS.items():
-                if bus not in PATTERNS or (chosen and name not in chosen) or (name == 'onewire' and not MODULE):
+                if bus not in PATTERNS or (chosen and name not in chosen) or (name in ONLY_MODULE and not MODULE):
                     continue
                 if bus not in found:
                     print(bus, 'MISSING')

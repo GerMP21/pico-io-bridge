@@ -5,6 +5,7 @@
  *
  * What is connected to it:
  *   I2C    a memory of 256 bytes at address 0x50, with one byte of register
+ *          In the second bus there is another one, at the same address
  *   SPI    MISO joined to MOSI in the first chip. The others also invert the bits of their number: 0x01 in the
  *          second one, 0x02 in the third, and 0x03 in the last. With none or several selected, all ones.
  *   GPIO   GP3 joined to GP2
@@ -120,30 +121,32 @@ bool add_repeating_timer_us(int64_t us, repeating_timer_callback_t callback, voi
 }
 bool cancel_repeating_timer(repeating_timer_t *timer) { (void)timer; return true; }
 
-static uint8_t memory[256], memory_register;
+static uint8_t memories[2][256], registers[2];
 int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop, uint us)
 {
-    (void)i2c; (void)nostop; (void)us;
+    int bus = i2c == i2c1;
+    (void)nostop; (void)us;
     if (addr != 0x50)
         return -1;
     if (len)
-        memory_register = src[0];
+        registers[bus] = src[0];
     for (size_t i = 1; i < len; i++)
-        memory[memory_register++] = src[i];
+        memories[bus][registers[bus]++] = src[i];
     return len;
 }
 int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop, uint us)
 {
-    (void)i2c; (void)nostop; (void)us;
+    int bus = i2c == i2c1;
+    (void)nostop; (void)us;
     if (addr != 0x50)
         return -1;
     for (size_t i = 0; i < len; i++)
-        dst[i] = memory[memory_register++];
+        dst[i] = memories[bus][registers[bus]++];
     return len;
 }
 
 // 0x51 refuses data, and 0x52 holds the bus
-uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
+uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
 {
     (void)timeout_us;
     if (addr == 0x51)
@@ -155,11 +158,11 @@ uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uin
     for (const uint8_t *msg = messages; msg < messages + size;) {
         size_t len = (msg[0] | msg[1] << 8) & ~I2C_BUS_READ;
         if (msg[1] & 0x80) {
-            i2c_read_timeout_us(i2c_default, addr, rx, len, false, 0);
+            i2c_read_timeout_us(i2c, addr, rx, len, false, 0);
             rx += len;
             msg += 2;
         } else {
-            i2c_write_timeout_us(i2c_default, addr, msg + 2, len, false, 0);
+            i2c_write_timeout_us(i2c, addr, msg + 2, len, false, 0);
             msg += 2 + len;
         }
     }

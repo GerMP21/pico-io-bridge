@@ -101,6 +101,28 @@ Object.assign(i2c, { state: 0, busy: false, stop: false, pendingRestart: false }
 i2c.txFIFO.reset();
 works();
 
+// The second bus, with another peripheral
+const other = pico.mcu.i2c[1], gpio = (id, pin) => pico.dln2(2, 0x100 | id, [pin, 0]).result;
+let otherBus = [];
+other.onStart = () => { otherBus.push('start'); other.completeStart(); };
+other.onStop = () => { otherBus.push('stop'); other.completeStop(); };
+other.onConnect = (address) => { otherBus.push(address.toString(16)); other.completeConnect(address === 0x50); };
+other.onWriteByte = (byte) => { otherBus.push(byte); other.completeWrite(true); };
+other.onReadByte = () => other.completeRead(99);
+const onOther = (...data) => { otherBus = []; bus = []; return command(0x41, 1, 0x50, ...data); };
+check('the second bus is off', onOther(...write(1)).result !== 0 && command(0x40, 1, 0, 0, 2, 0).result !== 0);
+check('  and its pins are GPIO', gpio(0x10, 6) === 0 && command(0x01, 1).result !== 0);
+gpio(0x11, 6);
+check('  it turns on', command(0x01, 1).result === 0 && [6, 7].every((pin) => pico.mcu.gpio[pin].functionSelect === 3 && gpio(0x10, pin) !== 0));
+got = onOther(...write(1, 2), ...read(2));
+check('  and works alone', got.result === 0 && same(got.data, [0, 99, 99]) && !bus.length && otherBus.join() === 'start,50,1,2,start,50,stop', JSON.stringify([got, otherBus]));
+command(0x40, 1, 0x40, 0x42, 0x0f, 0);                  // 1 MHz
+check('  with its own clock', other.sclHighPeriod + other.sclLowPeriod === 100 && i2c.sclHighPeriod + i2c.sclLowPeriod === 250);
+works();
+check('there is no third one', command(0x01, 2).result !== 0);
+check('  it turns off, and the first one stays', command(0x02, 1).result === 0 && command(0x02, 1).result === 0 && gpio(0x10, 6) === 0 && gpio(0x10, 7) === 0);
+works();
+
 const { adc } = pico.mcu;
 adc.channelValues = [0, 1234, 4095, 2069, 876];
 for (const [channel, value] of adc.channelValues.entries()) {

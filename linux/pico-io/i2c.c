@@ -5,10 +5,14 @@
  * The driver i2c-dln2 has a fixed clock, and releases the bus between a write and a read, because it sends
  * them one by one. This one sends them together, in a command that only this board has, and lets the clock
  * be changed in the file bus_frequency of the adapter.
+ *
+ * The board has another bus, in GP6 and GP7, which are GPIO until somebody writes 1 in the file "second_bus" of the
+ * platform device.
  */
 #include <linux/device.h>
 #include <linux/i2c.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/platform_device.h>
 #include <linux/mfd/dln2.h>
 #include "pico-io.h"
@@ -28,11 +32,19 @@
 
 struct pico_i2c {
 	struct platform_device *pdev;
+	u8 port;
 	struct i2c_adapter adapter;
 	u32 hz;
 	/* The adapter only makes one transfer at a time */
 	u8 command[PICO_I2C_MAX_COMMAND];
 	u8 response[1 + PICO_I2C_MAX_LEN];
+};
+
+struct pico_i2c_buses {
+	struct pico_i2c first, second;
+	/* For the second one */
+	struct mutex lock;
+	bool has_second;
 };
 
 static int pico_i2c_status(u8 status)
@@ -58,7 +70,7 @@ static int pico_i2c_xfer(struct i2c_adapter *adapter, struct i2c_msg *msgs, int 
 	u8 *data;
 	int i, ret;
 
-	pico->command[0] = 0;
+	pico->command[0] = pico->port;
 	pico->command[1] = msgs[0].addr;
 	for (i = 0; i < num; i++) {
 		bool rd = msgs[i].flags & I2C_M_RD;
@@ -121,7 +133,7 @@ static int pico_i2c_set_frequency(struct pico_i2c *pico, u32 hz)
 	struct {
 		u8 port;
 		__le32 hz;
-	} __packed tx = { .hz = cpu_to_le32(hz) };
+	} __packed tx = { .port = pico->port, .hz = cpu_to_le32(hz) };
 	__le32 real;
 	unsigned int len = sizeof(real);
 	int ret = dln2_transfer(pico->pdev, PICO_I2C_FREQUENCY, &tx, sizeof(tx), &real, &len);
@@ -168,45 +180,144 @@ ATTRIBUTE_GROUPS(pico_i2c);
 static void pico_i2c_disable(void *data)
 {
 	struct pico_i2c *pico = data;
-	u8 port = 0;
 
-	dln2_transfer(pico->pdev, PICO_I2C_DISABLE, &port, sizeof(port), NULL, NULL);
+	dln2_transfer_tx(pico->pdev, PICO_I2C_DISABLE, &pico->port, sizeof(pico->port));
 }
 
-static int pico_i2c_probe(struct platform_device *pdev)
+/* Turns the bus on, and prepares its adapter */
+static int pico_i2c_start(struct platform_device *pdev, struct pico_i2c *pico, u8 port)
 {
-	struct device *dev = &pdev->dev;
-	struct pico_i2c *pico;
-	u8 port = 0;
 	int ret;
 
-	pico = devm_kzalloc(dev, sizeof(*pico), GFP_KERNEL);
-	if (!pico)
-		return -ENOMEM;
 	pico->pdev = pdev;
-
-	ret = dln2_transfer(pdev, PICO_I2C_ENABLE, &port, sizeof(port), NULL, NULL);
-	if (ret < 0)
-		return dev_err_probe(dev, ret, "the bus could not be enabled\n");
-	ret = devm_add_action_or_reset(dev, pico_i2c_disable, pico);
+	pico->port = port;
+	ret = dln2_transfer_tx(pdev, PICO_I2C_ENABLE, &port, sizeof(port));
 	if (ret)
 		return ret;
 	ret = pico_i2c_set_frequency(pico, PICO_I2C_DEFAULT_HZ);
-	if (ret)
-		return dev_err_probe(dev, ret, "the clock could not be set\n");
+	if (ret) {
+		pico_i2c_disable(pico);
+		return ret;
+	}
 
 	pico->adapter.owner = THIS_MODULE;
 	pico->adapter.algo = &pico_i2c_algorithm;
 	pico->adapter.quirks = &pico_i2c_quirks;
 	pico->adapter.retries = 3;
-	pico->adapter.dev.parent = dev;
+	pico->adapter.dev.parent = &pdev->dev;
 	pico->adapter.dev.groups = pico_i2c_groups;
 	i2c_set_adapdata(&pico->adapter, pico);
-	snprintf(pico->adapter.name, sizeof(pico->adapter.name), "pico-i2c-%s", dev_name(dev->parent));
-	return devm_i2c_add_adapter(dev, &pico->adapter);
+	snprintf(pico->adapter.name, sizeof(pico->adapter.name), "pico-i2c%s-%s", port ? "2" : "",
+		 dev_name(pdev->dev.parent));
+	return 0;
+}
+
+/* Linux waits here until no program has the bus open */
+static void pico_i2c_stop_second(struct pico_i2c_buses *buses)
+{
+	if (!buses->has_second)
+		return;
+	i2c_del_adapter(&buses->second.adapter);
+	pico_i2c_disable(&buses->second);
+	buses->has_second = false;
+}
+
+static int pico_i2c_start_second(struct platform_device *pdev, struct pico_i2c_buses *buses)
+{
+	int ret;
+
+	if (buses->has_second)
+		return 0;
+	ret = pico_i2c_start(pdev, &buses->second, 1);
+	/* The board only refuses it if a pin is in use as GPIO */
+	if (ret)
+		return ret == -EREMOTEIO ? -EBUSY : ret;
+	ret = i2c_add_adapter(&buses->second.adapter);
+	if (ret)
+		pico_i2c_disable(&buses->second);
+	else
+		buses->has_second = true;
+	return ret;
+}
+
+static ssize_t second_bus_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct pico_i2c_buses *buses = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%d\n", READ_ONCE(buses->has_second));
+}
+
+static ssize_t second_bus_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct pico_i2c_buses *buses = dev_get_drvdata(dev);
+	bool enable;
+	int ret = kstrtobool(buf, &enable);
+
+	if (ret)
+		return ret;
+	ret = mutex_lock_interruptible(&buses->lock);
+	if (ret)
+		return ret;
+	if (enable)
+		ret = pico_i2c_start_second(to_platform_device(dev), buses);
+	else
+		pico_i2c_stop_second(buses);
+	mutex_unlock(&buses->lock);
+	return ret ?: count;
+}
+static DEVICE_ATTR_RW(second_bus);
+
+static struct attribute *pico_i2c_second_attrs[] = {
+	&dev_attr_second_bus.attr,
+	NULL
+};
+
+static umode_t pico_i2c_second_is_visible(struct kobject *kobj, struct attribute *attr, int n)
+{
+	return pico_version(kobj_to_dev(kobj)) >= 0x0015 ? attr->mode : 0;
+}
+
+static const struct attribute_group pico_i2c_second_group = {
+	.attrs = pico_i2c_second_attrs,
+	.is_visible = pico_i2c_second_is_visible,
+};
+
+static const struct attribute_group *pico_i2c_device_groups[] = { &pico_i2c_second_group, NULL };
+
+/* The file has already left */
+static void pico_i2c_release_second(void *data)
+{
+	pico_i2c_stop_second(data);
+}
+
+static int pico_i2c_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	struct pico_i2c_buses *buses;
+	int ret;
+
+	buses = devm_kzalloc(dev, sizeof(*buses), GFP_KERNEL);
+	if (!buses)
+		return -ENOMEM;
+	mutex_init(&buses->lock);
+	platform_set_drvdata(pdev, buses);
+
+	ret = pico_i2c_start(pdev, &buses->first, 0);
+	if (ret)
+		return dev_err_probe(dev, ret, "the bus could not be enabled\n");
+	ret = devm_add_action_or_reset(dev, pico_i2c_disable, &buses->first);
+	if (ret)
+		return ret;
+	ret = devm_i2c_add_adapter(dev, &buses->first.adapter);
+	if (ret)
+		return ret;
+	return devm_add_action_or_reset(dev, pico_i2c_release_second, buses);
 }
 
 struct platform_driver pico_i2c_driver = {
 	.probe = pico_i2c_probe,
-	.driver.name = "pico-i2c",
+	.driver = {
+		.name = "pico-i2c",
+		.dev_groups = pico_i2c_device_groups,
+	},
 };

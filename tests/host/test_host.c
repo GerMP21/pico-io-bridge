@@ -93,9 +93,9 @@ int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size
     wire_len = len;
     return len;
 }
-uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
+uint8_t i2c_bus_transfer(i2c_inst_t *i2c, uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
 {
-    (void)timeout_us;
+    (void)timeout_us; (void)i2c;
     memcpy(wire, messages, size);
     wire_len = size;
     memset(rx, 0x5a, 256);

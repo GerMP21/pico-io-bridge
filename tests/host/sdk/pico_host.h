@@ -78,7 +78,9 @@ void gpio_put(uint pin, bool value);
 static inline uint32_t clock_get_hz(int clock) { (void)clock; return 100000000; }
 
 typedef int i2c_inst_t;
-#define i2c_default ((i2c_inst_t *)0)
+#define i2c0 ((i2c_inst_t *)4)
+#define i2c1 ((i2c_inst_t *)8)
+#define i2c_default i2c0
 static inline uint i2c_init(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
 static inline uint i2c_set_baudrate(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
 static inline void i2c_deinit(i2c_inst_t *i2c) { (void)i2c; }

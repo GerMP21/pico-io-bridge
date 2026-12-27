@@ -173,6 +173,7 @@ void dln2_gpio_task(void);
 void dln2_onewire_task(void);
 // The computer connects again, and nothing of before is valid
 void dln2_onewire_disconnect(void);
+void dln2_i2c_disconnect(void);
 bool dln2_handle_onewire(struct dln2_slot *slot);
 bool dln2_handle_gpio(struct dln2_slot *slot);
 bool dln2_handle_i2c(struct dln2_slot *slot);
