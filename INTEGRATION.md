@@ -21,7 +21,7 @@ What a program needs to know to offer this board as a bridge. It was written for
 | SPI | The same, and the module `linux/pico-spi` |
 
 - **The rule** gives the board to the driver `dln2`, which only knows the identifier of another adapter, also in Linux 7.0.
-- **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-spi`, with `LLVM=1` if the kernel was built with clang.
+- **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-spi`. It uses clang if the kernel was built with it.
 - **Permissions** are not in the rule. The program that uses the nodes must give them to its group.
 
 ## Buses
@@ -111,7 +111,4 @@ This compiles nowhere yet. What that table can't express, and must be decided th
 
 ## Versions
 
-| Version | |
-|---|---|
-| 0.13 | First one that is fit for this. |
-| 0.12 and older | Every SPI transfer in both directions fails. I2C reads of 52, 116, 180 and 244 bytes time out and spoil the next one. The longest writes are refused. Serial ports stop when DTR is lowered. |
+**0.13 is the first one that is fit for this.** With 0.12 and older, SPI transfers in both directions, some I2C reads and the serial ports fail. The [changelog](CHANGELOG.md) has the details.

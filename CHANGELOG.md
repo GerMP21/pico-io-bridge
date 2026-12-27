@@ -1,0 +1,29 @@
+# Changelog
+
+## 0.13
+
+Not released yet, nor tried on a real Pico. The first version of this fork; 0.12 is the last one of [the original project](https://github.com/notro/pico-usb-io-board).
+
+### Fixed
+
+- **SPI:** every transfer in both directions failed with `EPROTO`, because the response didn't have its size. Those are the ones that most programs make through `spidev`.
+- **I2C and SPI:** reads of 52, 116, 180 and 244 bytes timed out, and spoiled the next one. The response filled its last USB packet, and nothing told Linux that it had ended.
+- **I2C and SPI:** I2C writes from 250 bytes, and SPI ones from 255, were refused. The buffer was smaller than the longest message of the Linux drivers.
+- **UART:** a port stopped moving data when the program lowered DTR after opening it, which is common because that line resets many boards.
+- **UART:** when the computer doesn't read fast enough, data waits in the board while it fits, instead of overwriting what was already received.
+- **ADC:** a request for a channel that doesn't exist was answered twice. A period of zero for the events is now refused.
+- **Build:** it compiles with the current newlib, and `build.sh` no longer fails while building tools of the pico-sdk that the firmware doesn't use.
+
+### Changed
+
+- **UART:** once a port has been opened it keeps its pins, and keeps working whatever DTR does. What arrived while it was closed is discarded when it is opened again.
+- **SPI:** only 4 to 8 bits per word are offered. Up to 16 were announced, but they could not work, because the firmware moves one byte for each word.
+- The version in the USB descriptor is `0013`.
+- `build.sh` only downloads the part of the pico-sdk that is needed.
+
+### Added
+
+- `linux/60-pico-usb-io-board.rules`: gives the board to the `dln2` driver, and its SPI device to `spidev`.
+- `linux/pico-spi`: a kernel module that adds the SPI device that `spi-dln2` doesn't create.
+- `INTEGRATION.md`: what a program needs to know to use the board.
+- `tests/host`: tests without a Pico, and an emulator that connects the firmware to the drivers of Linux.

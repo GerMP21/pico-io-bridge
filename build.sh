@@ -1,14 +1,19 @@
 #!/bin/bash
+set -e
 
-BASE_DIR="$(dirname ${BASH_SOURCE[0]})"
-PICO_SDK_DIR=$BASE_DIR/pico-sdk
+BASE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PICO_SDK_DIR="$BASE_DIR/pico-sdk"
 BUILD_DIR="${BUILD_DIR:-${BASE_DIR}/build}"
 
-if [ ! -e "$PICO_SDK_DIR/.git" ]; then
-    # don't do --recursive as it pulls in a lot of things we don't need
-    git submodule update --init
-    (cd "$PICO_SDK_DIR" && git submodule update --init)
+if [ ! -e "$PICO_SDK_DIR/lib/tinyusb/src" ]; then
+    # Only TinyUSB is needed. The other submodules are large, and with them the SDK also builds tools
+    # that don't compile with current compilers.
+    git -C "$BASE_DIR" submodule update --init --depth 1 pico-sdk
+    git -C "$PICO_SDK_DIR" submodule update --init --depth 1 lib/tinyusb
 fi
 
-cmake -B $BUILD_DIR -S $BASE_DIR
-make -C $BUILD_DIR -j$(nproc)
+cmake -B "$BUILD_DIR" -S "$BASE_DIR"
+# Only the firmware, in case the other submodules are there
+make -C "$BUILD_DIR" -j"$(nproc)" dln2
+
+echo "Firmware: $BUILD_DIR/dln2.uf2"

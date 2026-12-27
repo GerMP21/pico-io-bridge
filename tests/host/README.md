@@ -17,7 +17,7 @@ Sends to the firmware the messages that the Linux drivers send, and checks the r
 **Use a virtual machine.** It needs root and loads kernel modules. It also needs `linux/60-pico-usb-io-board.rules`, the `pico-spi` module and the modules `vhci-hcd`, `dln2`, `cdc-acm` and `spidev`.
 
 ```
-$ git submodule update --init pico-sdk && git -C pico-sdk submodule update --init lib/tinyusb
+$ ./build.sh    # the first time, because it downloads TinyUSB
 $ make -C tests/host emulator
 # modprobe vhci-hcd
 # tests/host/check_linux.py
