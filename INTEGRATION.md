@@ -35,8 +35,10 @@ What a program needs to know to offer this board as a bridge. It was written for
 | ADC | `:1.0/dln2-adc*/iio:device*` | Channels 0 to 2 are GP26 to GP28 |
 | UART | `:1.1/tty/ttyACM*` | TX GP0, RX GP1 |
 | UART | `:1.3/tty/ttyACM*` | TX GP8, RX GP9 |
+| UART | `:1.5/tty/ttyACM*` | TX GP12, RX GP13 |
+| UART | `:1.7/tty/ttyACM*` | TX GP14, RX GP15 |
 
-The two serial ports are interfaces 1 and 3, so a program that numbers them by interface will not call them 0 and 1.
+The serial ports are interfaces 1, 3, 5 and 7, so a program that numbers them by interface will not call them 0 to 3.
 
 **All the pins are 3.3 V. 5 V destroys them.**
 
@@ -77,7 +79,7 @@ Always:
 - There are 29 lines. GP23 and GP24 are used by the Pico, and GP25 is its LED, which can only be an output.
 - GP4, GP5 and GP17 belong to I2C and SPI while the driver is loaded.
 - **GP16, GP18 and GP19 are free while SPI is idle**, because the driver turns it off after a moment. A program that takes them as GPIO makes SPI fail. Don't offer them as GPIO if SPI is offered.
-- GP0, GP1, GP8 and GP9 are free until their serial port is opened for the first time. Then they stay taken until the board is disconnected. If GPIO took them before, the serial port opens but moves nothing, because USB has no way to say it.
+- GP0, GP1, GP8, GP9 and GP12 to GP15 are free until their serial port is opened for the first time. Then they stay taken until the board is disconnected. If GPIO took them before, the serial port opens but moves nothing, because USB has no way to say it.
 - Inputs have a pull-down resistor.
 - **Edges are announced by the board**, with interrupts, and it keeps up to 1024 while the computer is busy. A pulse of any length that the Pico notices is announced. **But Linux loses some, and doesn't say it:**
   - Asking for **one edge**, rising or falling: the direction is always right, but events that arrive before Linux finishes with the previous one are joined. Of 100 pulses sent at once, between 66 and 99 were seen.
@@ -101,12 +103,14 @@ The file `name` says which driver it has: `dln2-adc`, or `pico-adc` with the mod
   - The counter can advance some milliseconds after the byte, because at most one error of each kind arrives per millisecond.
   - Opening a port can count one more message of errors from before, if it was closed while they were arriving. Read the counters after opening it, and wait 10 ms first.
 - A break can be sent and received.
-- **RS-485:** the firmware `dln2-rs485.uf2` controls the direction by itself, with GP2 and GP10, which are not GPIO in it. Its product name in USB ends in `RS-485`. With the normal one, use an adapter that changes direction by itself.
+- **RS-485:** the firmware `dln2-rs485.uf2` controls the direction by itself, with GP2 and GP10, which are not GPIO in it. It only does it in the first two ports. Its product name in USB ends in `RS-485`. With the normal one, use an adapter that changes direction by itself.
+- The four ports do the same. The last two are made with the PIO of the RP2040.
+- The slowest speed is 96 baud, and a slower one is changed to it without an error. 1 Mbaud was seen in the simulator, in both directions of the last two ports at once. Faster ones are untested.
 - Only 5 to 8 data bits, with none, even or odd parity, and 1 or 2 stop bits. Other settings are changed without an error.
 
 ## Logic analyzer
 
-It is the third serial port, `:1.5/tty/ttyACM*`, and works while everything else does. **It isn't a serial port of the circuit, so don't offer it as one.** The file `interface` of `:1.5` says `Logic analyzer`. It watches GP0 to GP15 without taking them, so it can also show the I2C and the serial ports of the board.
+It is the last serial port, `:1.9/tty/ttyACM*`, and works while everything else does. **It isn't a serial port of the circuit, so don't offer it as one.** The file `interface` of `:1.9` says `Logic analyzer`. It watches GP0 to GP15 without taking them, so it can also show the I2C and the serial ports of the board.
 
 - `sigrok-cli` 0.7.2 uses it with `--driver ols:conn=/dev/ttyACM0`. Seen with captures of up to 200,000 samples at 100 MHz and 100,000 with 16 channels, where every sample was right.
 - The names of the channels are `0` to `15`, without a `D`.
@@ -145,7 +149,7 @@ This compiles nowhere yet. What that table can't express, and must be decided th
 4. This is the first bridge that announces edges, which `gpio.rs` says that none can. It must tell the user the limits of above.
 5. GP16, GP18 and GP19 must not be offered as GPIO.
 6. A `bcdDevice` older than `0014` must be refused.
-7. `logic.rs` always uses the driver `fx2lafw` and the USB address. The analyzer needs `ols` and the serial port `:1.5`, which must not appear as a UART.
+7. `logic.rs` always uses the driver `fx2lafw` and the USB address. The analyzer needs `ols` and the serial port `:1.9`, which must not appear as a UART.
 8. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
 
 `tests/host/emulator` can replace the board in its `tests/vm`.

@@ -26,7 +26,10 @@ PATTERNS = {
     'adc': '/sys/bus/usb/devices/*:1.0/dln2-adc*/iio:device*',
     'uart0': '/sys/bus/usb/devices/*:1.1/tty/ttyACM*',
     'uart1': '/sys/bus/usb/devices/*:1.3/tty/ttyACM*',
+    'uart2': '/sys/bus/usb/devices/*:1.5/tty/ttyACM*',
+    'uart3': '/sys/bus/usb/devices/*:1.7/tty/ttyACM*',
 }
+UARTS = ('uart0', 'uart1', 'uart2', 'uart3')
 
 
 # If the module pico-io is installed. Without it there is no SPI, and the rest has the drivers of dln2.
@@ -301,7 +304,7 @@ def check_adc(found):
 
 
 def check_uart(found):
-    for name in ('uart0', 'uart1'):
+    for name in UARTS:
         for size in (5, 64, 5000):
             fd = opened(found[name], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
             tty.setraw(fd)
@@ -334,7 +337,7 @@ def check_uart_errors(found):
         return dict(zip(('frame', 'overrun', 'parity', 'brk'), values[6:10]))
 
     none = {'frame': 0, 'overrun': 0, 'parity': 0, 'brk': 0}
-    for name in ('uart0', 'uart1'):
+    for name in UARTS:
         fd = opened(found[name], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
         tty.setraw(fd)
         for speed, expected in ((termios.B9600, none), ('break', {**none, 'brk': 1}),

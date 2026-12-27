@@ -82,8 +82,14 @@ static bool driver_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result
 // The CDC driver of TinyUSB sends no notifications, and fails when one ends. The rest is its own.
 static bool cdc_xfer_cb(uint8_t rhport, uint8_t ep_addr, xfer_result_t result, uint32_t xferred_bytes)
 {
-    if (ep_addr == USBD_CDC_0_EP_CMD || ep_addr == USBD_CDC_1_EP_CMD || ep_addr == USBD_CDC_2_EP_CMD)
+    switch (ep_addr) {
+    case USBD_CDC_0_EP_CMD:
+    case USBD_CDC_1_EP_CMD:
+    case USBD_CDC_2_EP_CMD:
+    case USBD_CDC_3_EP_CMD:
+    case USBD_CDC_4_EP_CMD:
         return true;
+    }
 
     return cdcd_xfer_cb(rhport, ep_addr, result, xferred_bytes);
 }

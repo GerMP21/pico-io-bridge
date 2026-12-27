@@ -40,7 +40,7 @@ def main():
 
     try:
         end = time.monotonic() + 15
-        while not (ports := glob.glob('/sys/bus/usb/devices/*:1.5/tty/ttyACM*')) and time.monotonic() < end:
+        while not (ports := glob.glob('/sys/bus/usb/devices/*:1.9/tty/ttyACM*')) and time.monotonic() < end:
             time.sleep(0.2)
         port = '/dev/' + os.path.basename(ports[0])
         with open(os.path.join(ports[0], '../../interface')) as file:

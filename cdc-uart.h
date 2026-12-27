@@ -26,10 +26,25 @@
 #define UART1_RX_PIN 9
 #endif
 
-// The first CDC ports are serial ports
-#define CDC_UARTS 2
+// The other two are made with a PIO
+#ifndef UART2_TX_PIN
+#define UART2_TX_PIN 12
+#endif
+#ifndef UART2_RX_PIN
+#define UART2_RX_PIN 13
+#endif
+#ifndef UART3_TX_PIN
+#define UART3_TX_PIN 14
+#endif
+#ifndef UART3_RX_PIN
+#define UART3_RX_PIN 15
+#endif
 
-// Turns the driver of an RS-485 transceiver on while sending. See README.md.
+// The first CDC ports are serial ports, and the first of those are the UARTs of the RP2040
+#define CDC_HARDWARE_UARTS 2
+#define CDC_UARTS 4
+
+// Turns the driver of an RS-485 transceiver on while sending, in the UARTs of the RP2040. See README.md.
 #ifndef CDC_UART_RS485
 #define CDC_UART_RS485 0
 #endif

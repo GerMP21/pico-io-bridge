@@ -9,6 +9,7 @@
 #include "i2c-bus.h"
 #include "dln2.h"
 #include "cdc-uart.h"
+#include "pio-uart.h"
 
 #define CMD(module, id) (((module) << 8) | (id))
 #define EP_OUT 0x09
@@ -269,7 +270,7 @@ static void test_pico_i2c(void)
 }
 
 /* Serial ports. The circuit sends `circuit`, and the host receives `host`. */
-uart_inst_t fake_uarts[2] = { { 0 }, { 1 } };
+uart_inst_t fake_uarts[4] = { { 0 }, { 1 }, { 2 }, { 3 } };
 static bool dtr[2];
 static uint32_t circuit[4096];
 static char host[4096], from_host[16], sent[16];
@@ -329,6 +330,15 @@ static void timer_fires(void)
 }
 void uart_putc_raw(uart_inst_t *u, char c) { (void)u; CHECK(pins[UART0_DE_PIN] == CDC_UART_RS485); sent[sent_len++] = c; sending = true; }
 
+// The emulator and the simulator use the ports of the PIO
+void pio_uart_init(uint8_t p, uint8_t tx, uint8_t rx, uint32_t baud) { (void)p; (void)tx; (void)rx; (void)baud; CHECK(false); }
+void pio_uart_set_format(uint8_t p, uint32_t b, uint8_t d, uint8_t s, uint8_t y) { (void)p; (void)b; (void)d; (void)s; (void)y; CHECK(false); }
+bool pio_uart_is_readable(uint8_t p) { (void)p; CHECK(false); return false; }
+uint32_t pio_uart_read_data(uint8_t p) { (void)p; CHECK(false); return 0; }
+bool pio_uart_is_writable(uint8_t p) { (void)p; CHECK(false); return false; }
+void pio_uart_write(uint8_t p, uint8_t byte) { (void)p; (void)byte; CHECK(false); }
+void pio_uart_set_break(uint8_t p, bool on) { (void)p; (void)on; CHECK(false); }
+void pio_uart_task(uint8_t p) { (void)p; CHECK(false); }
 void sump_open(void) { CHECK(false); }
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
 void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms);

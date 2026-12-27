@@ -9,7 +9,7 @@
  *   GPIO   GP3 joined to GP2
  *          GP7 is the output of a generator. When GP6 rises it sends 100 pulses at once, and when GP6 falls
  *          one that is so short that both of its edges arrive in the same interrupt.
- *   UART   RX joined to TX, in both ports. At some speeds everything arrives wrong: 300 baud with framing
+ *   UART   RX joined to TX, in the four ports. At some speeds everything arrives wrong: 300 baud with framing
  *          errors, 600 with parity errors, and 1200 with overruns.
  *   ADC    0.825 V, 1.65 V and 3.3 V in GP26, GP27 and GP28
  */
@@ -20,6 +20,7 @@
 #include "i2c-bus.h"
 #include "dln2.h"
 #include "cdc-uart.h"
+#include "pio-uart.h"
 #include "logic/capture.h"
 #include "logic/sump.h"
 
@@ -141,8 +142,8 @@ int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t le
 }
 int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len) { (void)spi; (void)src; return len; }
 
-uart_inst_t fake_uarts[2] = { { 0 }, { 1 } };
-static struct { uint32_t data[32]; uint read, written, baud; } fifos[2];
+uart_inst_t fake_uarts[4] = { { 0 }, { 1 }, { 2 }, { 3 } };
+static struct { uint32_t data[32]; uint read, written, baud; } fifos[4];
 bool uart_is_readable(uart_inst_t *u) { return fifos[u->number].read != fifos[u->number].written; }
 bool uart_is_writable(uart_inst_t *u) { return fifos[u->number].written - fifos[u->number].read < 32; }
 uint32_t uart_read_data(uart_inst_t *u) { return fifos[u->number].data[fifos[u->number].read++ % 32]; }
@@ -160,6 +161,20 @@ void uart_set_break(uart_inst_t *u, bool on)
 }
 uint uart_set_baudrate(uart_inst_t *u, uint baud) { return fifos[u->number].baud = baud; }
 bool uart_is_sending(uart_inst_t *u) { (void)u; return false; }
+
+// The ports of the PIO are the same
+void pio_uart_init(uint8_t p, uint8_t tx, uint8_t rx, uint32_t baud) { (void)tx; (void)rx; pio_uart_set_format(p, baud, 8, 1, 0); }
+void pio_uart_set_format(uint8_t p, uint32_t baud, uint8_t data, uint8_t stop, uint8_t parity)
+{
+    (void)data; (void)stop; (void)parity;
+    uart_set_baudrate(&fake_uarts[2 + p], baud);
+}
+bool pio_uart_is_readable(uint8_t p) { return uart_is_readable(&fake_uarts[2 + p]); }
+uint32_t pio_uart_read_data(uint8_t p) { return uart_read_data(&fake_uarts[2 + p]); }
+bool pio_uart_is_writable(uint8_t p) { return uart_is_writable(&fake_uarts[2 + p]); }
+void pio_uart_write(uint8_t p, uint8_t byte) { uart_putc_raw(&fake_uarts[2 + p], byte); }
+void pio_uart_set_break(uint8_t p, bool on) { uart_set_break(&fake_uarts[2 + p], on); }
+void pio_uart_task(uint8_t p) { (void)p; }
 
 void pico_get_unique_board_id(pico_unique_board_id_t *id) { memcpy(id->id, "\xe6\x61\x00\x00\x00\x00\x00\x01", 8); }
 void pico_get_unique_board_id_string(char *id, uint len) { snprintf(id, len, "E661000000000001"); }

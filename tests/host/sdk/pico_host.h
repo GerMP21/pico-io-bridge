@@ -93,7 +93,7 @@ int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t le
 int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len);
 
 typedef struct { int number; } uart_inst_t;
-extern uart_inst_t fake_uarts[2];
+extern uart_inst_t fake_uarts[4];
 #define uart0 (&fake_uarts[0])
 #define uart1 (&fake_uarts[1])
 #define uart_get_instance(n) (&fake_uarts[n])

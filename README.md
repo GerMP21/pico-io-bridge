@@ -19,6 +19,8 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 | SPI | MISO GP16, CS GP17, SCK GP18, MOSI GP19 | One chip, modes 0 to 3, up to 50 MHz |
 | UART | TX GP0, RX GP1 | No flow control. It counts reception errors |
 | UART | TX GP8, RX GP9 | The same |
+| UART | TX GP12, RX GP13 | The same. It is made with the PIO |
+| UART | TX GP14, RX GP15 | The same |
 | ADC | GP26, GP27, GP28 | 10 bits, or 12 with the kernel module. 0 to 3.3 V |
 | GPIO | Any other from GP0 to GP22, and the LED in GP25 as an output | |
 | [Logic analyzer](#logic-analyzer) | GP0 to GP15, whatever they are doing | 16 channels, up to 100 MHz |
@@ -43,13 +45,14 @@ There are two firmwares. ```dln2.uf2``` is the normal one. ```dln2-rs485.uf2``` 
 
 - **Use a transceiver of 3.3 V**, such as the MAX3485 or the SP3485. The RO of a 5 V one, such as the MAX485, can destroy the Pico.
 - GP2 and GP10 are outputs from the moment that the Pico starts, so they aren't GPIO in this firmware. **Don't load it in a circuit that uses them for something else.**
+- The other two serial ports, in GP12 to GP15, don't control any direction.
 - The driver turns off about 0.05 ms after the last bit, even if the computer is slow.
 - Linux shows this firmware as ```Pico USB I/O Board RS-485```.
 
 
 # Logic analyzer
 
-It is always there, as the third ```ttyACM``` of the board, and works at the same time as everything else.
+It is always there, as the last ```ttyACM``` of the board, and works at the same time as everything else.
 
 | | |
 |---|---|
@@ -58,17 +61,17 @@ It is always there, as the third ```ttyACM``` of the board, and works at the sam
 | Longest capture | 229,376 samples with channels 0 to 7 or 8 to 15, and 114,688 with both groups |
 | Triggers | None. The capture starts at once |
 
-It works with the ```sigrok-cli``` 0.7.2 and the PulseView that distributions have, with the driver ```ols```. ```if05``` is its port:
+It works with the ```sigrok-cli``` 0.7.2 and the PulseView that distributions have, with the driver ```ols```. ```if09``` is its port:
 ```
-$ ls /dev/serial/by-id/*Pico_USB_I_O_Board*-if05
+$ ls /dev/serial/by-id/*Pico_USB_I_O_Board*-if09
 ```
-Here it is ```/dev/ttyACM2```:
+Here it is ```/dev/ttyACM4```:
 ```
-$ sigrok-cli -d ols:conn=/dev/ttyACM2 --show
-$ sigrok-cli -d ols:conn=/dev/ttyACM2 -C 0,1 --config samplerate=1m --samples 100000 -o capture.sr
+$ sigrok-cli -d ols:conn=/dev/ttyACM4 --show
+$ sigrok-cli -d ols:conn=/dev/ttyACM4 -C 0,1 --config samplerate=1m --samples 100000 -o capture.sr
 ```
 
-- **It only watches the pins**, so it can also show what the board itself sends and receives: channels 4 and 5 are its I2C, and 0, 1, 8 and 9 its serial ports. SPI is in GP16 to GP19, which it doesn't see.
+- **It only watches the pins**, so it can also show what the board itself sends and receives: channels 4 and 5 are its I2C, and 0, 1, 8, 9 and 12 to 15 its serial ports. SPI is in GP16 to GP19, which it doesn't see.
 - **The memory of the Pico holds the whole capture**, and it is sent at the end. So it is good for fast signals and short times: at 1 MHz it lasts 0.2 seconds.
 - **If something can't be done, sigrok waits forever**, because the protocol can't say why. That happens with a trigger, a rate above 100 MHz or below 48 Hz, compression, an external clock, or if samples were lost. Stop it with Ctrl+C.
 - A pin that nothing uses has no pull resistor during the capture, so a channel with nothing connected shows noise.
@@ -142,7 +145,7 @@ $ sudo cp linux/60-pico-usb-io-board.rules /etc/udev/rules.d/
 $ sudo udevadm control --reload
 ```
 
-**4. Connect the board again and check it.** There must be one ```spidev```, three ```ttyACM```, one ```gpiochip``` and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
+**4. Connect the board again and check it.** There must be one ```spidev```, five ```ttyACM```, one ```gpiochip``` and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
 ```
 $ ls /dev/spidev* /dev/ttyACM* /dev/gpiochip*
 $ grep -lE 'dln2|pico' /sys/bus/i2c/devices/i2c-*/name /sys/bus/iio/devices/*/name

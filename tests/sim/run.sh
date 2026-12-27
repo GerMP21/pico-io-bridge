@@ -15,10 +15,14 @@ if [ ! -e bootrom.mjs ]; then
 fi
 
 # At the same time, and each one's output in order
-node io.mjs "$BUILD_DIR/dln2.uf2" > io.log 2>&1 & io=$!
+declare -A running
+for name in io uart logic; do
+    node "$name.mjs" "$BUILD_DIR/dln2.uf2" > "$name.log" 2>&1 & running[$name]=$!
+done
 result=0
-node logic.mjs "$BUILD_DIR/dln2.uf2" || result=1
-wait $io || result=1
-cat io.log
-rm io.log
+for name in io uart logic; do
+    wait "${running[$name]}" || result=1
+    cat "$name.log"
+    rm "$name.log"
+done
 exit $result

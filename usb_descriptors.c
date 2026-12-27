@@ -34,6 +34,10 @@ enum interface_index {
     CDC2_DATA_IFCE,
     CDC3_CMD_IFCE,
     CDC3_DATA_IFCE,
+    CDC4_CMD_IFCE,
+    CDC4_DATA_IFCE,
+    CDC5_CMD_IFCE,
+    CDC5_DATA_IFCE,
     MAX_N_IFCE,
 };
 
@@ -86,6 +90,8 @@ typedef struct TU_ATTR_PACKED {
     uint8_t cdc1_ifce_desc[TUD_CDC_DESC_LEN];
     uint8_t cdc2_ifce_desc[TUD_CDC_DESC_LEN];
     uint8_t cdc3_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc4_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc5_ifce_desc[TUD_CDC_DESC_LEN];
 } config_descriptor_t;
 
 static config_descriptor_t config_descriptor = {
@@ -128,17 +134,32 @@ static config_descriptor_t config_descriptor = {
     },
 
     .cdc3_ifce_desc = {
-        TUD_CDC_DESCRIPTOR(CDC3_CMD_IFCE, LOGIC_NAME_IDX,
+        TUD_CDC_DESCRIPTOR(CDC3_CMD_IFCE, CDC_NAME_IDX,
             USBD_CDC_2_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
             USBD_CDC_2_EP_OUT, USBD_CDC_2_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
+    },
+
+    .cdc4_ifce_desc = {
+        TUD_CDC_DESCRIPTOR(CDC4_CMD_IFCE, CDC_NAME_IDX,
+            USBD_CDC_3_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
+            USBD_CDC_3_EP_OUT, USBD_CDC_3_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
+    },
+
+    .cdc5_ifce_desc = {
+        TUD_CDC_DESCRIPTOR(CDC5_CMD_IFCE, LOGIC_NAME_IDX,
+            USBD_CDC_4_EP_CMD, USBD_CDC_CMD_MAX_SIZE,
+            USBD_CDC_4_EP_OUT, USBD_CDC_4_EP_IN, USBD_CDC_IN_OUT_MAX_SIZE)
     },
 };
 
 uint8_t const * tud_descriptor_configuration_cb(uint8_t index)
 {
-    uint8_t *ports[] = { config_descriptor.cdc1_ifce_desc, config_descriptor.cdc2_ifce_desc };
+    uint8_t *ports[] = {
+        config_descriptor.cdc1_ifce_desc, config_descriptor.cdc2_ifce_desc,
+        config_descriptor.cdc3_ifce_desc, config_descriptor.cdc4_ifce_desc,
+    };
 
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < CDC_UARTS; i++) {
         // Line coding and serial state, and also break, which TinyUSB doesn't announce and Linux requires
         ports[i][CDC_ACM_CAPABILITIES] = 0x02 | 0x04;
         // TinyUSB asks the host to read the notifications every 16 ms. Each one can only tell one error of

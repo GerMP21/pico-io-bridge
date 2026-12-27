@@ -22,6 +22,7 @@ foreach(name dln2 dln2-rs485)
         dln2-spi.c
         dln2-adc.c
         cdc-uart.c
+        pio-uart.c
         logic/capture.c
         logic/sump.c
         i2c-at24.c
