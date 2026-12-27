@@ -16,14 +16,20 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 | Bus | Pins | Limits |
 |---|---|---|
 | I2C | SDA GP4, SCL GP5 | 100 kHz, or up to 1 MHz with the kernel module. 256 bytes at once. It needs external pull-up resistors |
-| SPI | MISO GP16, CS GP17, SCK GP18, MOSI GP19 | One chip, modes 0 to 3, up to 50 MHz |
+| Second I2C | SDA GP6, SCL GP7 | The same. **Off until it is asked for** |
+| SPI | MISO GP16, SCK GP18, MOSI GP19, CS GP17 | Modes 0 to 3, up to 50 MHz |
+| More SPI chips | CS GP20, GP21, GP22 | The same. **Off until they are asked for** |
+| 1-Wire | GP11 | Thermometers such as the DS18B20. **Off until it is asked for.** It needs an external pull-up resistor |
+| PWM | GP2, GP3, GP10 | 6 Hz to 50 MHz. **Off until it is asked for** |
 | UART | TX GP0, RX GP1 | No flow control. It counts reception errors |
 | UART | TX GP8, RX GP9 | The same |
 | UART | TX GP12, RX GP13 | The same. It is made with the PIO |
 | UART | TX GP14, RX GP15 | The same |
-| ADC | GP26, GP27, GP28 | 10 bits, or 12 with the kernel module. 0 to 3.3 V |
+| ADC | GP26, GP27, GP28 | 10 bits, or 12 with the kernel module, which also records up to 50,000 samples per second. 0 to 3.3 V |
 | GPIO | Any other from GP0 to GP22, and the LED in GP25 as an output | With the kernel module: every edge, pull resistors and debouncing |
-| [Logic analyzer](#logic-analyzer) | GP0 to GP15, whatever they are doing | 16 channels, up to 100 MHz |
+| [Logic analyzer](#logic-analyzer) | GP0 to GP15, whatever they are doing | 16 channels, up to 100 MHz. With triggers, up to 20 MHz |
+
+The second I2C, more than one SPI chip, 1-Wire and PWM need the kernel module. Until a program asks for them, their pins are GPIO.
 
 **All the pins are 3.3 V. 5 V destroys them.**
 
@@ -38,11 +44,13 @@ All the functions work at the same time, and none of them needs another firmware
 
 | Function | Interface of Linux | Without the module | With the module |
 |---|---|---|---|
-| [I2C](#i2c) | ```/dev/i2c-*``` | 100 kHz, no repeated start | 50 kHz to 1 MHz, repeated start, and an error for each problem |
-| [SPI](#spi) | ```/dev/spidev*``` | **Doesn't work** | Works |
+| [I2C](#i2c) | ```/dev/i2c-*``` | 100 kHz, no repeated start | 50 kHz to 1 MHz, repeated start, an error for each problem, and a second bus |
+| [SPI](#spi) | ```/dev/spidev*``` | **Doesn't work** | Works, with up to four chips |
+| [1-Wire](#1-wire) | Files of ```w1``` | **Doesn't work** | Works |
+| [PWM](#pwm) | Files of ```pwm``` | **Doesn't work** | Works |
 | [Serial ports](#serial-ports) | ```/dev/ttyACM*``` | Everything | The same |
 | [GPIO](#gpio) | ```/dev/gpiochip*``` | Inputs and outputs. It loses fast edges | Every edge, pull resistors, debouncing |
-| [ADC](#adc) | Files of IIO | 10 bits, 3 channels | 12 bits, and also the supply and the temperature |
+| [ADC](#adc) | Files of IIO | 10 bits, 3 channels | 12 bits, the supply, the temperature, and continuous recording |
 | [Logic analyzer](#logic-analyzer) | ```/dev/ttyACM*```, with ```sigrok-cli``` | Everything | The same |
 
 ## Finding the board
@@ -55,13 +63,15 @@ The USB identifier is ```1d50:6170```. The numbers of ```i2c-0```, ```ttyACM0```
 | SPI | ```*:1.0/dln2-spi*/spi_master/spi*/spi*/spidev/spidev*``` | |
 | GPIO | ```*:1.0/dln2-gpio*/gpiochip*``` | |
 | ADC | ```*:1.0/dln2-adc*/iio:device*``` | |
+| 1-Wire | The name of the bus is in the file ```*:1.0/dln2-gpio*/onewire_master``` | |
+| PWM | ```*:1.0/dln2-gpio*/pwm/pwmchip*``` | |
 | Serial port 1 | ```*:1.1/tty/ttyACM*``` | Ends in ```-if01``` |
 | Serial port 2 | ```*:1.3/tty/ttyACM*``` | Ends in ```-if03``` |
 | Serial port 3 | ```*:1.5/tty/ttyACM*``` | Ends in ```-if05``` |
 | Serial port 4 | ```*:1.7/tty/ttyACM*``` | Ends in ```-if07``` |
 | Logic analyzer | ```*:1.9/tty/ttyACM*``` | Ends in ```-if09``` |
 
-- **Version:** ```bcdDevice``` is ```0014``` for 0.14. Older ones don't have all of this.
+- **Version:** ```bcdDevice``` is ```0015``` for 0.15. Older ones don't have all of this.
 - **Firmware:** ```product``` is ```Pico USB I/O Board```, or ```Pico USB I/O Board RS-485```.
 - **Module:** each function says which driver it has. With the module the names start with ```pico-```, and without it with ```dln2```: the ```name``` of the I2C adapter and of the ADC, and the label of the GPIO chip.
 
@@ -70,26 +80,28 @@ The USB identifier is ```1d50:6170```. The numbers of ```i2c-0```, ```ttyACM0```
 | Pins | Used by | Free for GPIO |
 |---|---|---|
 | GP0, GP1 | Serial port 1: TX, RX | Until the port is opened for the first time |
-| GP2, GP3 | | Always. In the RS-485 firmware, GP2 never |
+| GP2, GP3 | PWM: channels 0, 1 | Until their channel is asked for. In the RS-485 firmware, GP2 never |
 | GP4, GP5 | I2C: SDA, SCL | Never |
-| GP6, GP7 | | Always |
+| GP6, GP7 | Second I2C: SDA, SCL | Until it is turned on |
 | GP8, GP9 | Serial port 2: TX, RX | Until the port is opened for the first time |
-| GP10, GP11 | | Always. In the RS-485 firmware, GP10 never |
+| GP10 | PWM: channel 2 | Until its channel is asked for. In the RS-485 firmware, never |
+| GP11 | 1-Wire | Until it is turned on |
 | GP12, GP13 | Serial port 3: TX, RX | Until the port is opened for the first time |
 | GP14, GP15 | Serial port 4: TX, RX | Until the port is opened for the first time |
 | GP16 to GP19 | SPI: MISO, CS, SCK, MOSI | GP17 never. **Don't use the others**, or SPI stops working |
-| GP20, GP21, GP22 | | Always |
+| GP20, GP21, GP22 | SPI: CS 1, 2, 3 | Until each one is turned on |
 | GP23, GP24 | The Pico itself | Never |
 | GP25 | The LED of the Pico | Only as an output |
 | GP26, GP27, GP28 | ADC: channels 0, 1, 2 | Yes, but not while it is read as an ADC |
 
 - The logic analyzer watches GP0 to GP15 without taking them.
+- **What is "turned on" or "asked for" gives ```EBUSY``` if a program has its pin as GPIO**, and the other way around. It all goes back to GPIO when it is turned off or the board is disconnected.
 - The pins of a serial port stay taken until the board is disconnected, also after closing the port.
 - **All the pins are 3.3 V. 5 V destroys them.**
 
 ## I2C
 
-Talks to sensors, memories, displays and other chips with two wires. It is the master of one bus.
+Talks to sensors, memories, displays and other chips with two wires. It is the master of one bus, or of [two](#the-second-bus).
 
 | | |
 |---|---|
@@ -109,9 +121,17 @@ $ i2ctransfer -y 0 w1@0x50 0x10 r4                # reads 4 bytes from the regis
 - Without the module, a write followed by a read releases the bus in between. With it there is a repeated start, as some chips require.
 - With the module, nobody at the address is ```ENXIO```, a refused byte ```EIO```, and a bus that something holds ```ETIMEDOUT```. Without it, all of them are ```EREMOTEIO```.
 
+### The second bus
+
+It is in GP6 (SDA) and GP7 (SCL), and only exists with the module. It is for chips that have the same address, or that work at different voltages or speeds. It is like the first one, with its own clock and its own pull-up resistors. This turns it on, and ```i2cdetect -l``` shows it with the name ```pico-i2c2-*```:
+```
+$ echo 1 | sudo tee /sys/bus/usb/devices/*:1.0/dln2-i2c*/second_bus
+```
+0 turns it off. If a program has the bus open, that waits until it closes it.
+
 ## SPI
 
-Talks to flash memories, displays, converters and other fast chips. It is the master, with one chip select. **It only exists with the module.**
+Talks to flash memories, displays, converters and other fast chips. It is the master, of one chip or of [up to four](#more-than-one-chip). **It only exists with the module.**
 
 | | |
 |---|---|
@@ -129,6 +149,89 @@ spi.max_speed_hz = 1000000
 spi.mode = 0
 print(spi.xfer2([0x9f, 0, 0, 0]))    # the identifier of a flash memory
 ```
+
+### More than one chip
+
+All the chips share MISO, SCK and MOSI, and each one has its own CS:
+
+| Chip | CS | Node |
+|---|---|---|
+| 0 | GP17 | ```/dev/spidev0.0```, always |
+| 1 | GP20 | ```/dev/spidev0.1``` |
+| 2 | GP21 | ```/dev/spidev0.2``` |
+| 3 | GP22 | ```/dev/spidev0.3``` |
+
+This turns on the chips 1 and 2. The list has all the ones that are wanted, such as ```1-3``` or ```1,3```, and an empty one turns them off:
+```
+$ echo 1-2 | sudo tee /sys/bus/usb/devices/*:1.0/dln2-spi*/extra_chip_selects
+```
+
+**Put a resistor of 10 kΩ from each CS to 3.3 V, and turn on all the chips that are connected before using any.** Until then their pins are inputs with a pull-down, so without the resistor those chips are selected, and answer at the same time as the others.
+
+## 1-Wire
+
+Talks to devices with one wire for the data, such as the DS18B20 thermometer. Many can share it, because each one has a number. It is **off until somebody turns it on**, and only exists with the module.
+
+| | |
+|---|---|
+| Pin | GP11. **It needs a resistor of 4.7 kΩ to 3.3 V** |
+| Devices | The ones that Linux knows (```w1_*```). The DS18B20 needs ```w1_therm``` |
+| Doesn't have | Devices powered from the data wire (*parasite power*), nor the fast speed (*overdrive*). Connect their supply to 3.3 V |
+
+This turns it on, and says which bus it is:
+```
+$ echo 1 | sudo tee /sys/bus/usb/devices/*:1.0/dln2-gpio*/onewire
+$ cat /sys/bus/usb/devices/*:1.0/dln2-gpio*/onewire_master
+w1_bus_master1
+```
+
+**Nothing is sent until somebody asks for it.** Linux looks for devices every ten seconds in any other bus, but not in this one. There are two ways to add a device. Looking for them once:
+```
+$ echo 1 | sudo tee /sys/bus/w1/devices/w1_bus_master1/w1_master_search
+```
+Or with its number, if it is known, without looking for the others:
+```
+$ echo 28-060504030201 | sudo tee /sys/bus/w1/devices/w1_bus_master1/w1_master_add
+```
+Then each device has its files. The temperature is in thousandths of a degree, and this is 21.5 °C:
+```
+$ ls /sys/bus/w1/devices
+$ cat /sys/bus/w1/devices/28-*/temperature
+21500
+```
+
+- **Reading the temperature sends commands**: one to measure, and another one to read it.
+- A thermometer that says 85000 hasn't measured. Its supply is usually missing.
+- If something holds the wire low, the kernel log says ```something holds the 1-Wire line low```. The resistor is usually missing.
+- ```echo -1``` in ```w1_master_search``` makes Linux look for devices all the time, as in other buses.
+
+## PWM
+
+Makes a signal that repeats, and is high during a part of each period. It dims a LED, and controls a servo or the driver of a motor. It only exists with the module.
+
+> **It moves and turns on real things.** Connect it only when it is known what will happen. The pins give 3.3 V and a few milliamperes, so a motor needs a driver, and a servo its own supply, with GND joined.
+
+| | |
+|---|---|
+| Channels | 0 is GP2, 1 is GP3, and 2 is GP10 |
+| Period | 20 ns to 167 ms, in steps of 10 ns or more. The board uses the nearest one that isn't longer |
+| Polarity | Normal or inverted |
+
+**GP2 and GP3 can't have different periods** while both are on. That gives ```EBUSY```. GP10 can have any.
+
+It is in the files of Linux for PWM, with nanoseconds. This moves a servo in GP2 to its centre, with 1.5 ms every 20 ms:
+```
+$ cd /sys/bus/usb/devices/*:1.0/dln2-gpio*/pwm/pwmchip*
+$ echo 0 | sudo tee export
+$ echo 20000000 | sudo tee pwm0/period
+$ echo 1500000 | sudo tee pwm0/duty_cycle
+$ echo 1 | sudo tee pwm0/enable
+```
+
+- The pin doesn't change until ```enable```. With ```export``` it only stops being GPIO.
+- ```enable``` with 0 leaves it low, or high if it is inverted. ```echo 0 | sudo tee unexport``` leaves it as an input with a pull-down.
+- **The signal goes on when the program ends**, until it is turned off or the board is disconnected.
+- The RS-485 firmware uses GP2 and GP10, so it only has GP3.
 
 ## Serial ports
 
@@ -201,11 +304,46 @@ $ cat in_voltage0_raw in_voltage0_scale
 Here GP26 has 1024 × 0.805664062 = 825 mV.
 
 - Without the module the scale that Linux gives is wrong. Each step is 3300 / 1024 mV.
-- Each reading is one request. It can't record a signal continuously.
+- Each reading of these files is one request. For a signal that changes, record it.
+
+### Recording
+
+With the module, the board can measure without stopping, with exact times. It is the buffer of IIO, and its data comes out of ```/dev/iio:device*```.
+
+| | |
+|---|---|
+| Channels | Any of the five |
+| Speed | 733 to 50,000 samples per second, **between all the channels**: with two of them, up to 25,000 each |
+| Bits | 12, without averaging |
+| Time | Of each sample, in nanoseconds |
+
+This records GP26, 10,000 times per second:
+```
+$ cd $(dirname $(grep -l pico-adc /sys/bus/iio/devices/*/name))
+$ echo 10000 | sudo tee sampling_frequency
+$ echo 1 | sudo tee scan_elements/in_voltage0_en scan_elements/in_timestamp_en
+$ echo 4096 | sudo tee buffer/length
+$ echo 1 | sudo tee buffer/enable
+```
+Each sample has 16 bytes: the value in the first two, and the time in the last eight. This shows them, as root:
+```python
+import struct
+with open('/dev/iio:device0', 'rb') as file:
+    while data := file.read(16):
+        value, time = struct.unpack('<H6xq', data)
+        print(time, value * 3300 / 4096, 'mV')
+```
+```echo 0 | sudo tee buffer/enable``` ends it. The channels can only be chosen before it starts.
+
+- **If something was lost, the times have a gap**, of exactly what is missing, and the kernel log says it. The board can keep 40 ms at the highest speed, and a long I2C or SPI transfer can take more.
+- A program that reads too slowly also loses samples, and the times show it too. Ask for a longer ```buffer/length```.
+- While it records, the other files of the ADC give ```EBUSY```, and its pins can't be GPIO.
+- A speed that is too low or too high for the channels gives ```EINVAL``` in ```buffer/enable```.
+- It has no filter, so frequencies above half of the speed appear as others that don't exist. The analyzer of digital signals is [another one](#logic-analyzer).
 
 ## What it can't do
 
-The board doesn't have these functions: CAN, 1-Wire, PWM, JTAG, SWD, I2C or SPI as a slave, more than one SPI chip, triggers in the logic analyzer, nor continuous recording of the ADC.
+The board doesn't have these functions: CAN, JTAG, SWD, nor I2C or SPI as a slave.
 
 
 # Download
@@ -238,8 +376,8 @@ It is always there, as the last ```ttyACM``` of the board, and works at the same
 |---|---|
 | Channels | 16, GP0 to GP15. **3.3 V only** |
 | Rate | 48 Hz to 100 MHz. It is exact if it is 100 MHz divided by an integer |
-| Longest capture | 229,376 samples with channels 0 to 7 or 8 to 15, and 114,688 with both groups |
-| Triggers | None. The capture starts at once |
+| Longest capture | 221,760 samples with channels 0 to 7 or 8 to 15, and 110,880 with both groups |
+| [Triggers](#triggers) | Up to 20 MHz with channels 0 to 7 or 8 to 15, and 10 MHz with both groups |
 
 It works with the ```sigrok-cli``` 0.7.2 and the PulseView that distributions have, with the driver ```ols```. ```if09``` is its port:
 ```
@@ -253,9 +391,21 @@ $ sigrok-cli -d ols:conn=/dev/ttyACM4 -C 0,1 --config samplerate=1m --samples 10
 
 - **It only watches the pins**, so it can also show what the board itself sends and receives: channels 4 and 5 are its I2C, and 0, 1, 8, 9 and 12 to 15 its serial ports. SPI is in GP16 to GP19, which it doesn't see.
 - **The memory of the Pico holds the whole capture**, and it is sent at the end. So it is good for fast signals and short times: at 1 MHz it lasts 0.2 seconds.
-- **If something can't be done, sigrok waits forever**, because the protocol can't say why. That happens with a trigger, a rate above 100 MHz or below 48 Hz, compression, an external clock, or if samples were lost. Stop it with Ctrl+C.
+- **If something can't be done, sigrok waits forever**, because the protocol can't say why. That happens with a trigger above its highest rate, a rate above 100 MHz or below 48 Hz, compression, an external clock, or if samples were lost. Stop it with Ctrl+C.
 - A pin that nothing uses has no pull resistor during the capture, so a channel with nothing connected shows noise.
 - The program chooses the nearest rate that is possible. For example, 30 MHz becomes 33.3 MHz.
+
+### Triggers
+
+Without one, the capture starts at once. With one, the board waits until some channels have some values at the same time, for as long as it takes, and the capture has that moment. This waits until channel 4 is low, which in the I2C of the board is the start of a message:
+```
+$ sigrok-cli -d ols:conn=/dev/ttyACM4 -C 4,5 --config samplerate=4m:captureratio=10 --samples 10000 --triggers 4=0
+```
+
+- ```0``` and ```1``` are the only conditions, and several must be true at once: ```--triggers 4=0,5=1```. **It is a level, not an edge**, so a condition that is already true starts the capture at once.
+- ```captureratio``` is the part of the capture that is from before the trigger, in percent. It is 0 if it isn't there.
+- Ctrl+C stops waiting.
+- If the capture fills nearly all the memory, almost everything is before the trigger, and the rate is one of the highest, some samples can be lost, and then nothing arrives. Ask for fewer samples.
 
 
 # Build
@@ -284,7 +434,7 @@ It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tri
 
 # Install
 
-This puts the firmware **in the Pico**. The firmware is the program that the Pico runs, and it is one file: ```dln2.uf2```. If the file came from a release, its name is like ```pico-usb-io-board-v0.14.uf2```. The name doesn't matter.
+This puts the firmware **in the Pico**. The firmware is the program that the Pico runs, and it is one file: ```dln2.uf2```. If the file came from a release, its name is like ```pico-usb-io-board-v0.15.uf2```. The name doesn't matter.
 
 While the Pico is in its installation mode, the computer sees it as a USB drive, like a pen drive. Installing is copying the file to that drive. Nothing has to be soldered, and no program is needed.
 
@@ -334,7 +484,7 @@ $ sudo umount /mnt
 - The button must be held *before* connecting the cable, and until it is connected.
 - Connect it directly to the computer, without a hub.
 
-```lsusb -v -d 1d50:6170``` has the version in ```bcdDevice```, which is ```0.14```.
+```lsusb -v -d 1d50:6170``` has the version in ```bcdDevice```, which is ```0.15```.
 
 
 # Use from Linux
@@ -349,8 +499,9 @@ The firmware goes in the Pico, and this goes in the computer. Both are done only
 | I2C faster than 100 kHz, or with a repeated start | The same |
 | ADC with 12 bits, the temperature of the chip, and the supply of the board | The same |
 | Every GPIO edge, pull resistors and debouncing | The same |
+| 1-Wire, PWM, the second I2C, more than one SPI chip, and recording the ADC | The same |
 
-The rule is needed because the ```dln2``` driver of Linux doesn't know this board. The ```pico-io``` module has what the drivers of Linux can't do: they create the SPI controller but no device for it, have a fixed I2C clock and release the bus between a write and a read, read the ADC with 10 bits, and lose GPIO edges. It only changes this board.
+The rule is needed because the ```dln2``` driver of Linux doesn't know this board. The ```pico-io``` module has what the drivers of Linux can't do: they create the SPI controller but no device for it, have a fixed I2C clock and release the bus between a write and a read, read the ADC with 10 bits, and lose GPIO edges. They have nothing for 1-Wire and PWM in this board. It only changes this board.
 
 **1. Check that the kernel has the drivers.** This must show five paths. The bus of a missing one will not work:
 ```
@@ -363,9 +514,11 @@ $ sudo pacman -S --needed dkms clang llvm lld linux-cachyos-headers
 ```
 Then, in any distribution:
 ```
-$ sudo cp -r linux/pico-io /usr/src/pico-io-0.14
-$ sudo dkms install pico-io/0.14
+$ sudo cp -r linux/pico-io /usr/src/pico-io-0.15
+$ sudo dkms install pico-io/0.15
 ```
+
+If 0.14 was installed, remove it first: ```sudo dkms remove pico-io/0.14 --all```.
 
 **3. Install the rule:**
 ```
@@ -388,6 +541,13 @@ Most devices only go up to 400 kHz, and need stronger pull-up resistors than at 
 ACTION=="add", SUBSYSTEM=="i2c", ATTR{name}=="pico-i2c-*", ATTR{bus_frequency}="400000"
 ```
 
+**To turn on 1-Wire, the second I2C or more SPI chips each time that the board is connected**, write a rule in ```/etc/udev/rules.d/62-pico-more.rules``` with the lines that are wanted:
+```
+ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="pico-gpio", ATTR{onewire}="1"
+ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="pico-i2c", ATTR{second_bus}="1"
+ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="dln2-spi", ATTR{extra_chip_selects}="1-2"
+```
+
 Every bus can be used at the same time, but don't use GP16, GP18 or GP19 as GPIO, because SPI stops working. The nodes belong to root unless another rule gives them to a group.
 
 Interpres doesn't recognize the board yet. [INTEGRATION.md](INTEGRATION.md) says what it needs, and has every node, limit and error for any program that uses the board.
@@ -395,8 +555,8 @@ Interpres doesn't recognize the board yet. [INTEGRATION.md](INTEGRATION.md) says
 **To remove it:**
 ```
 $ sudo rm /etc/udev/rules.d/60-pico-usb-io-board.rules
-$ sudo dkms remove pico-io/0.14 --all
-$ sudo rm -r /usr/src/pico-io-0.14
+$ sudo dkms remove pico-io/0.15 --all
+$ sudo rm -r /usr/src/pico-io-0.15
 ```
 
 
@@ -407,14 +567,14 @@ $ sudo rm -r /usr/src/pico-io-0.14
 
 # Release
 
-1. The version must be the same in ```version.h```, in ```linux/pico-io/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.14``` checks it.
-2. Push a tag. GitHub compiles, tests and publishes it. ```v0.14-rc.1``` makes a preliminary release:
+1. The version must be the same in ```version.h```, in ```linux/pico-io/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.15``` checks it.
+2. Push a tag. GitHub compiles, tests and publishes it. ```v0.15-rc.1``` makes a preliminary release:
 ```
-$ git tag v0.14-rc.1
-$ git push origin v0.14-rc.1
+$ git tag v0.15-rc.1
+$ git push origin v0.15-rc.1
 ```
 
-A final one, such as ```v0.14```, is refused while the changelog says that the version is not released.
+A final one, such as ```v0.15```, is refused while the changelog says that the version is not released.
 
 
 # License

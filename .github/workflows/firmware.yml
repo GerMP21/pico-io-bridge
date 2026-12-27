@@ -35,7 +35,7 @@ jobs:
       - run: ./build.sh
       - name: Test the protocol
         run: make -C tests/host test
-      - name: Test I2C, the ADC and the logic analyzer in a simulated RP2040
+      - name: Test the firmware in a simulated RP2040
         run: tests/sim/run.sh
       - name: Build the emulator
         run: make -C tests/host emulator
