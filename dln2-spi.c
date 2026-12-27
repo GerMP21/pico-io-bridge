@@ -43,6 +43,9 @@
 #define DLN2_SPI_CPOL                           (1 << 1)
 
 #define DLN2_SPI_MAX_XFER_SIZE          256
+// The hardware can do up to 16, but the transfers here move one byte per frame
+#define DLN2_SPI_MIN_BPW                4
+#define DLN2_SPI_MAX_BPW                8
 #define DLN2_SPI_ATTR_LEAVE_SS_LOW      (1 << 0)
 
 #define div_round_up(n,d)   (((n) + (d) - 1) / (d))
@@ -159,8 +162,9 @@ static bool dln2_spi_set_bpw(struct dln2_slot *slot)
     if (cmd->port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
 
-    // TODO: verify
-    // DLN2_RES_SPI_INVALID_FRAME_SIZE
+    if (cmd->bpw < DLN2_SPI_MIN_BPW || cmd->bpw > DLN2_SPI_MAX_BPW)
+        return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
+
     dln2_spi_config.bpw = cmd->bpw;
 
     return dln2_response(slot, 0);
@@ -237,6 +241,7 @@ static bool dln2_spi_read_write(struct dln2_slot *slot)
     uint8_t attr = cmd->attr;
     uint16_t *size = dln2_slot_response_data(slot);
     uint8_t *buf = dln2_slot_response_data(slot) + sizeof(*size);
+    uint16_t xfer_size = cmd->size;
 
     size_t len = dln2_slot_header_data_size(slot);
     if (len < 4)
@@ -260,9 +265,12 @@ static bool dln2_spi_read_write(struct dln2_slot *slot)
     if (!(attr & DLN2_SPI_ATTR_LEAVE_SS_LOW))
         dln2_spi_cs_active(false);
 
-    memcpy(buf, dln2_spi_tmp_buf, cmd->size);
+    // The response overlaps the command, so cmd can't be used from here on.
+    // The Linux driver returns -EPROTO if this size differs from the requested one.
+    put_unaligned_le16(xfer_size, size);
+    memcpy(buf, dln2_spi_tmp_buf, xfer_size);
 
-    return dln2_response(slot, sizeof(uint16_t) + cmd->size);
+    return dln2_response(slot, sizeof(*size) + xfer_size);
 }
 
 static bool dln2_spi_read(struct dln2_slot *slot)
@@ -404,7 +412,7 @@ static bool dln2_spi_get_supported_frame_sizes(struct dln2_slot *slot)
 
     memset(data, 0, 1 + 36);
     j = 1;
-    for (i = 4; i <= 16; i++)
+    for (i = DLN2_SPI_MIN_BPW; i <= DLN2_SPI_MAX_BPW; i++)
         data[j++] = i;
     data[0] = j - 1;
 

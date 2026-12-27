@@ -7,3 +7,13 @@ __pycache__
 gpio_pulse
 !gpio_pulse/
 *.o
+tests/host/test_host
+tests/host/emulator
+*.ko
+*.mod
+*.mod.c
+.*.cmd
+modules.order
+Module.symvers
+dist/
+dist-notes.md

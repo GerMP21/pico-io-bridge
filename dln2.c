@@ -331,13 +331,15 @@ bool dln2_xfer_in(size_t len)
     struct dln2_slot *slot = dln2_slot_in;
     TU_ASSERT(slot);
 
+    // The host only knows that a message has ended when it receives a short packet. If the last one was
+    // full, an empty one must follow, or the host waits and joins this message with the next one.
+    if (len && !(len % CFG_DLN2_BULK_ENPOINT_SIZE) &&
+        usbd_edpt_xfer(dln2_rhport, dln2_ep_in, NULL, 0))
+        return true;
+
     dln2_slot_in = NULL;
 
     //dln2_print_slot(slot);
-
-    struct dln2_response *response = dln2_slot_response(slot);
-    if (len != response->hdr.size)
-        LOG1("len != response->hdr.size\n");
 
     dln2_put_slot(slot);
 

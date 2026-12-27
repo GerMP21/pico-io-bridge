@@ -44,7 +44,7 @@ tusb_desc_device_t const device_descriptor = {
 
     .idVendor        	= 0x1d50, // https://github.com/openmoko/openmoko-usb-oui#conditions
     .idProduct       	= 0x6170,
-    .bcdDevice       	= 0x0012,
+    .bcdDevice       	= 0x0013,
 
     .iManufacturer      = MANUFACTURER_IDX,
     .iProduct           = PRODUCT_IDX,
@@ -73,8 +73,8 @@ typedef struct TU_ATTR_PACKED {
     tusb_desc_interface_t dln_interface;
     tusb_desc_endpoint_t dln_bulk_out;
     tusb_desc_endpoint_t dln_bulk_in;
-    u_int8_t cdc1_ifce_desc[TUD_CDC_DESC_LEN];
-    u_int8_t cdc2_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc1_ifce_desc[TUD_CDC_DESC_LEN];
+    uint8_t cdc2_ifce_desc[TUD_CDC_DESC_LEN];
 } config_descriptor_t;
 
 static config_descriptor_t config_descriptor = {

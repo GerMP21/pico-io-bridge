@@ -1,0 +1,114 @@
+# Using the board from another program
+
+What a program needs to know to offer this board as a bridge. It was written for [Interpres](https://github.com/GerMP21/Interpres-Glossa), but it is only about Linux.
+
+**It hasn't been checked with a real Pico.** "Seen" means that it was seen with the drivers of Linux 7.0 and the [emulator](tests/host/README.md). "Read" means that it was read in the firmware or in the drivers of Linux 6.8.
+
+## Identity
+
+| | |
+|---|---|
+| USB identifier | `1d50:6170` |
+| Serial number | Unique, from the flash memory of the Pico |
+| `bcdDevice` | `0013`. **Refuse older ones**: see [Versions](#versions) |
+
+## What must be installed
+
+| Bus | Needs |
+|---|---|
+| UART | Nothing |
+| I2C, GPIO, ADC | `linux/60-pico-usb-io-board.rules` in `/etc/udev/rules.d`, or in `/usr/lib/udev/rules.d` for a package |
+| SPI | The same, and the module `linux/pico-spi` |
+
+- **The rule** gives the board to the driver `dln2`, which only knows the identifier of another adapter, also in Linux 7.0.
+- **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-spi`. It uses clang if the kernel was built with it.
+- **Permissions** are not in the rule. The program that uses the nodes must give them to its group.
+
+## Buses
+
+| Bus | Node, below the USB device | Pins |
+|---|---|---|
+| I2C | `:1.0/dln2-i2c*/i2c-*` | SDA GP4, SCL GP5 |
+| SPI | `:1.0/dln2-spi*/…/spidev*.0` | MISO GP16, CS GP17, SCK GP18, MOSI GP19 |
+| GPIO | `:1.0/dln2-gpio*/gpiochip*` | The number of the line is the one of the GP |
+| ADC | `:1.0/dln2-adc*/iio:device*` | Channels 0 to 2 are GP26 to GP28 |
+| UART | `:1.1/tty/ttyACM*` | TX GP0, RX GP1 |
+| UART | `:1.3/tty/ttyACM*` | TX GP8, RX GP9 |
+
+The two serial ports are interfaces 1 and 3, so a program that numbers them by interface will not call them 0 and 1.
+
+**All the pins are 3.3 V. 5 V destroys them.**
+
+## Limits
+
+| | Value | |
+|---|---|---|
+| I2C clock | 100 kHz, fixed | Read |
+| I2C longest write, and longest read | 256 bytes each. More gives `EOPNOTSUPP` | Seen |
+| I2C no answer | `EREMOTEIO` | Seen |
+| SPI modes | 0, 1, 2 and 3, with CS active low | Seen |
+| SPI clock | 1922 Hz to 62.5 MHz. Below that gives `EINVAL` | Read; the low end, seen |
+| SPI bits per word | 4 to 8 | Read; 9 and 16 are refused, seen |
+| SPI longest transfer | 4096 bytes, by `bufsiz` of `spidev`. The driver divides it in pieces of 256 without releasing CS | Seen; CS, read |
+| ADC | 10 bits, with the 3.3 V supply of the Pico as reference | Read |
+
+### I2C
+
+- **A write followed by a read releases the bus in between.** The driver sends two separate transfers, and the firmware can't know that they belong together. Most sensors accept it. A chip that requires a repeated start doesn't work, and another master could take the bus in the middle.
+- **Silence and a stuck bus give the same error.** The driver turns every error of the board into `EREMOTEIO`.
+- **It needs external pull-up resistors.** The firmware doesn't turn on the ones of the Pico.
+
+### GPIO
+
+- There are 29 lines. GP23 and GP24 are used by the Pico, and GP25 is its LED, which can only be an output.
+- GP4, GP5 and GP17 belong to I2C and SPI while the driver is loaded.
+- **GP16, GP18 and GP19 are free while SPI is idle**, because the driver turns it off after a moment. A program that takes them as GPIO makes SPI fail. Don't offer them as GPIO if SPI is offered.
+- GP0, GP1, GP8 and GP9 are free until their serial port is opened for the first time. Then they stay taken until the board is disconnected. If GPIO took them before, the serial port opens but moves nothing, because USB has no way to say it.
+- Inputs have a pull-down resistor.
+
+### ADC
+
+The scale is in a file called `scale`, not `in_voltage_scale`, and it is wrong: it says 0.003222656, which are volts, and IIO uses millivolts. Ignore it and use 3300 / 1024 mV for each step.
+
+### UART
+
+- The port keeps working when DTR is lowered after opening it. The board has no DTR or RTS pins, nor flow control.
+- **Reception errors and losses are not reported.** Linux shows zero framing, parity and overrun errors, whatever happens. A program must say that they are unavailable, not that there were none.
+- Only 5 to 8 data bits, with none, even or odd parity, and 1 or 2 stop bits. Other settings are changed without an error.
+
+## An entry for Interpres
+
+```rust
+Bridge {
+    name: "Pico USB I/O Board",
+    slug: "pico",
+    vendor: 0x1d50,
+    products: &[0x6170],
+    protocols: &[Protocol::I2c, Protocol::Gpio, Protocol::Adc, Protocol::Uart, Protocol::Spi],
+    i2c: Some(I2cLimits { clock_hz: 100_000, max_write: 256, max_read: 256, max_write_before_read: 256 }),
+    spi: Some(SpiLimits {
+        modes: &[0, 1, 2, 3],
+        clock_hz: Some((1_922, 62_500_000)),
+        cs_high: false,
+        max_transfer: 4096,
+        max_segment: 4096,
+    }),
+    no_answer: Some(Errno::REMOTEIO),
+    no_answer_is_ambiguous: true,
+},
+```
+
+This compiles nowhere yet. What that table can't express, and must be decided there:
+
+1. `max_write_before_read` is described as "without releasing the bus", which this board can't do. It needs another limit shown to the user.
+2. The notes of `adc.rs` are about the MCP2221. Without a declared reference it will show no volts.
+3. The reception errors of the serial ports must be shown as unavailable.
+4. GP16, GP18 and GP19 must not be offered as GPIO.
+5. A `bcdDevice` older than `0013` must be refused.
+6. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
+
+`tests/host/emulator` can replace the board in its `tests/vm`.
+
+## Versions
+
+**0.13 is the first one that is fit for this.** With 0.12 and older, SPI transfers in both directions, some I2C reads and the serial ports fail. The [changelog](CHANGELOG.md) has the details.

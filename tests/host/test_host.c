@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: CC0-1.0
+/*
+ * Runs the protocol code of the firmware on the computer, without a Pico. It sends the messages
+ * that the Linux drivers dln2, i2c-dln2 and spi-dln2 send, and checks what those drivers check.
+ */
+#include "tusb.h"
+#include "pico/stdlib.h"
+#include "pico/unique_id.h"
+#include "dln2.h"
+#include "cdc-uart.h"
+
+#define CMD(module, id) (((module) << 8) | (id))
+#define EP_OUT 0x09
+#define EP_IN  0x89
+
+static int failures;
+#define CHECK(cond) do { if (!(cond)) { failures++; printf("  FAILED line %d: %s\n", __LINE__, #cond); } } while (0)
+
+/* USB: remembers the transfer that the firmware asked for on each endpoint */
+static uint8_t *out_buf, *in_buf;
+static size_t out_len, in_len;
+
+bool usbd_edpt_xfer(uint8_t rhport, uint8_t ep, uint8_t *buf, uint16_t len)
+{
+    (void)rhport;
+    if (ep == EP_OUT) {
+        out_buf = buf;
+        out_len = len;
+    } else {
+        in_buf = buf;
+        in_len = len;
+    }
+    return true;
+}
+
+/* SPI: MISO is joined to MOSI, with every bit inverted. I2C: a memory that answers at 0x50 */
+static uint8_t wire[512];
+static size_t wire_len;
+
+int spi_write_read_blocking(spi_inst_t *spi, const uint8_t *src, uint8_t *dst, size_t len)
+{
+    (void)spi;
+    for (size_t i = 0; i < len; i++)
+        dst[i] = ~src[i];
+    return len;
+}
+int spi_read_blocking(spi_inst_t *spi, uint8_t repeated, uint8_t *dst, size_t len)
+{
+    (void)spi; (void)repeated;
+    memset(dst, 0x5a, len);
+    return len;
+}
+int spi_write_blocking(spi_inst_t *spi, const uint8_t *src, size_t len)
+{
+    (void)spi;
+    memcpy(wire, src, len);
+    wire_len = len;
+    return len;
+}
+int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop, uint us)
+{
+    (void)i2c; (void)nostop; (void)us;
+    if (addr != 0x50)
+        return -1;
+    for (size_t i = 0; i < len; i++)
+        dst[i] = i;
+    return len;
+}
+int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop, uint us)
+{
+    (void)i2c; (void)nostop; (void)us;
+    if (addr != 0x50)
+        return -1;
+    memcpy(wire, src, len);
+    wire_len = len;
+    return len;
+}
+void gpio_put(uint pin, bool value) { (void)pin; (void)value; }
+void gpio_init(uint pin) { (void)pin; }
+void gpio_set_dir(uint pin, bool out) { (void)pin; (void)out; }
+void gpio_set_function(uint pin, int func) { (void)pin; (void)func; }
+void pico_get_unique_board_id(pico_unique_board_id_t *id) { memset(id, 0, sizeof(*id)); }
+bool dln2_handle_gpio(struct dln2_slot *slot) { return dln2_response(slot, 0); }
+bool dln2_handle_adc(struct dln2_slot *slot) { return dln2_response(slot, 0); }
+
+/* Sends a message as the host does, and returns the size of the reply, or -1 if there was none */
+static uint8_t reply[1024];
+
+static int transfer(uint16_t handle, uint16_t id, const uint8_t *data, size_t len)
+{
+    uint8_t msg[1024];
+    struct dln2_header hdr = { .size = sizeof(hdr) + len, .id = id, .echo = 7, .handle = handle };
+    memcpy(msg, &hdr, sizeof(hdr));
+    memcpy(msg + sizeof(hdr), data, len);
+
+    in_len = 0;
+    for (size_t sent = 0; sent < hdr.size && !in_len;) {
+        size_t part = hdr.size - sent < out_len ? hdr.size - sent : out_len;
+        memcpy(out_buf, msg + sent, part);
+        sent += part;
+        dln2_xfer_out(part);
+    }
+    if (!in_len)
+        return -1;
+    int size = in_len;
+    memcpy(reply, in_buf, size);
+    // A message that fills its last packet needs an empty one, or the host doesn't know that it ended
+    in_buf = reply;
+    dln2_xfer_in(size);
+    bool empty = !in_buf;
+    CHECK(empty == !(size % CFG_DLN2_BULK_ENPOINT_SIZE));
+    if (empty)
+        dln2_xfer_in(0);
+    return size;
+}
+
+static uint16_t reply_u16(size_t offset) { return reply[offset] | reply[offset + 1] << 8; }
+#define RESULT      reply_u16(8)
+#define REPLY_SIZE  reply_u16(10)
+#define REPLY_DATA  (reply + 12)
+
+static void spi_message(uint8_t *msg, uint16_t len)
+{
+    msg[0] = 0;
+    msg[1] = len;
+    msg[2] = len >> 8;
+    msg[3] = 0;
+    for (size_t i = 0; i < len; i++)
+        msg[4 + i] = i * 3;
+}
+
+static void test_spi(void)
+{
+    uint8_t msg[4 + 256];
+    for (uint len = 1; len <= 256; len++) {
+        spi_message(msg, len);
+        int size = transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x1a), msg, 4 + len);
+        bool same = size == (int)(12 + len) && RESULT == 0 && REPLY_SIZE == len;
+        for (uint i = 0; same && i < len; i++)
+            same = REPLY_DATA[i] == (uint8_t)~msg[4 + i];
+        if (!same) {
+            printf("  SPI in both directions fails from %u bytes\n", len);
+            CHECK(same);
+            break;
+        }
+    }
+    for (uint len = 1; len <= 256; len++) {
+        spi_message(msg, len);
+        wire_len = 0;
+        transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x1c), msg, 4 + len);
+        bool same = RESULT == 0 && wire_len == len && !memcmp(wire, msg + 4, len);
+        if (!same) {
+            printf("  SPI write fails from %u bytes\n", len);
+            CHECK(same);
+            break;
+        }
+    }
+    spi_message(msg, 256);
+    CHECK(transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x1b), msg, 4) == 12 + 256);
+    CHECK(RESULT == 0 && REPLY_SIZE == 256 && REPLY_DATA[255] == 0x5a);
+}
+
+static size_t i2c_message(uint8_t *msg, uint8_t addr, uint16_t len)
+{
+    memset(msg, 0, 9);
+    msg[1] = addr;
+    msg[7] = len;
+    msg[8] = len >> 8;
+    for (size_t i = 0; i < len; i++)
+        msg[9 + i] = i * 5;
+    return 9 + len;
+}
+
+static void test_i2c(void)
+{
+    uint8_t msg[9 + 256];
+    for (uint len = 1; len <= 256; len++) {
+        size_t size = i2c_message(msg, 0x50, len);
+        wire_len = 0;
+        transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x06), msg, size);
+        bool same = RESULT == 0 && wire_len == len && !memcmp(wire, msg + 9, len);
+        if (!same) {
+            printf("  I2C write fails from %u bytes\n", len);
+            CHECK(same);
+            break;
+        }
+    }
+    i2c_message(msg, 0x50, 256);
+    CHECK(transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x07), msg, 9) == 12 + 256);
+    CHECK(RESULT == 0 && REPLY_SIZE == 256 && REPLY_DATA[255] == 255);
+
+    // Nobody answers
+    i2c_message(msg, 0x51, 1);
+    transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x07), msg, 9);
+    CHECK(RESULT == DLN2_RES_I2C_MASTER_SENDING_ADDRESS_FAILED);
+}
+
+/* Serial ports. The circuit sends `circuit`, and the host receives `host`. */
+uart_inst_t fake_uarts[2] = { { 0 }, { 1 } };
+static bool dtr[2];
+static char circuit[4096], host[4096], from_host[16], sent[16];
+static size_t circuit_len, circuit_read, host_len, from_host_len, from_host_read, sent_len, tx_room;
+
+bool tud_ready(void) { return true; }
+bool tud_cdc_n_connected(uint8_t itf) { return dtr[itf]; }
+void tud_cdc_n_get_line_coding(uint8_t itf, cdc_line_coding_t *c) { (void)itf; *c = (cdc_line_coding_t){ 115200, 0, 0, 8 }; }
+uint32_t tud_cdc_n_read(uint8_t itf, void *buf, uint32_t len)
+{
+    if (itf || !len || from_host_read == from_host_len)
+        return 0;
+    *(char *)buf = from_host[from_host_read++];
+    return 1;
+}
+uint32_t tud_cdc_n_write(uint8_t itf, const void *buf, uint32_t len)
+{
+    (void)itf;
+    // With DTR low TinyUSB overwrites what does not fit, so asking for more is always a loss
+    if (len > tx_room)
+        len = tx_room;
+    memcpy(host + host_len, buf, len);
+    host_len += len;
+    tx_room -= len;
+    return len;
+}
+uint32_t tud_cdc_n_write_available(uint8_t itf) { (void)itf; return tx_room; }
+uint32_t tud_cdc_n_write_flush(uint8_t itf) { (void)itf; return 0; }
+bool tud_cdc_n_write_clear(uint8_t itf) { (void)itf; host_len = 0; tx_room = CFG_TUD_CDC_TX_BUFSIZE; return true; }
+bool uart_is_readable(uart_inst_t *u) { return !u->number && circuit_read < circuit_len; }
+bool uart_is_writable(uart_inst_t *u) { (void)u; return true; }
+char uart_getc(uart_inst_t *u) { (void)u; return circuit[circuit_read++]; }
+void uart_putc_raw(uart_inst_t *u, char c) { (void)u; sent[sent_len++] = c; }
+
+void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
+
+static void set_lines(bool on)
+{
+    dtr[0] = on;
+    tud_cdc_line_state_cb(0, on, on);
+}
+
+static void circuit_sends(size_t len, char first)
+{
+    circuit_read = 0;
+    circuit_len = len;
+    for (size_t i = 0; i < len; i++)
+        circuit[i] = first + i;
+}
+
+static void run(void)
+{
+    for (int i = 0; i < 200; i++)
+        cdc_uart_task();
+}
+
+static void test_uart(void)
+{
+    // Nobody has opened the port, so its pins are not used
+    tx_room = CFG_TUD_CDC_TX_BUFSIZE;
+    circuit_sends(4, 'a');
+    run();
+    CHECK(host_len == 0);
+    CHECK(!dln2_pin_is_requested(UART0_TX_PIN, DLN2_MODULE_UART));
+
+    // Linux raises DTR and RTS to open the port. Some programs lower them immediately,
+    // because they restart many boards. The port must still work.
+    set_lines(true);
+    set_lines(false);
+    circuit_sends(5, 'k');
+    memcpy(from_host, "hi", 2);
+    from_host_len = 2;
+    run();
+    CHECK(host_len == 5 && !memcmp(host, "klmno", 5));
+    CHECK(sent_len == 2 && !memcmp(sent, "hi", 2));
+
+    // If the host does not read, what does not fit waits instead of being lost
+    tx_room = 40;
+    host_len = 0;
+    circuit_sends(100, 0);
+    run();
+    CHECK(host_len == 40 && circuit_read == 40);
+    tx_room = 100;
+    run();
+    CHECK(host_len == 100 && !memcmp(host, circuit, 100));
+
+    // What arrived while the port was closed is not given to the next program
+    host_len = 9;
+    circuit_sends(3, 'x');
+    set_lines(true);
+    CHECK(host_len == 0);
+    run();
+    CHECK(host_len == 0);
+    circuit_sends(3, 'p');
+    run();
+    CHECK(host_len == 3 && !memcmp(host, "pqr", 3));
+}
+
+int main(void)
+{
+    struct { const char *name; void (*run)(void); } tests[] = {
+        { "spi", test_spi }, { "i2c", test_i2c }, { "uart", test_uart },
+    };
+    for (size_t i = 0; i < sizeof(tests) / sizeof(tests[0]); i++) {
+        printf("%s\n", tests[i].name);
+        dln2_init(0, EP_OUT, EP_IN);
+        tests[i].run();
+    }
+    printf(failures ? "%d checks failed\n" : "all passed\n", failures);
+    return failures != 0;
+}
