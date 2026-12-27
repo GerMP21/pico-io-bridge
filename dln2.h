@@ -101,6 +101,12 @@ static inline uint16_t get_unaligned_be16(const void *p)
     return (buf[0] << 8) | buf[1];
 }
 
+static inline uint16_t get_unaligned_le16(const void *p)
+{
+    const uint8_t *byte = p;
+    return byte[0] | byte[1] << 8;
+}
+
 static inline void put_unaligned_le16(uint16_t val, void *p)
 {
     uint8_t *buf = p;

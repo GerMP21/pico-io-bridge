@@ -15,11 +15,14 @@
 #include "hardware/i2c.h"
 #include "dln2.h"
 #include "dln2-devices.h"
+#include "i2c-bus.h"
 
 #define LOG1    //printf
 #define LOG2    //printf
 
 static struct dln2_i2c_device **dln2_i2c_devices;
+// Zero while it is disabled
+static uint32_t dln2_i2c_hz;
 
 #define DLN2_I2C_CMD(cmd)       DLN2_CMD(cmd, DLN2_MODULE_I2C)
 
@@ -27,6 +30,15 @@ static struct dln2_i2c_device **dln2_i2c_devices;
 #define DLN2_I2C_DISABLE                DLN2_I2C_CMD(0x02)
 #define DLN2_I2C_WRITE                  DLN2_I2C_CMD(0x06)
 #define DLN2_I2C_READ                   DLN2_I2C_CMD(0x07)
+// Only for linux/pico-i2c. They are not from the DLN-2 adapter.
+#define DLN2_I2C_PICO_FREQUENCY         DLN2_I2C_CMD(0x40)
+#define DLN2_I2C_PICO_TRANSFER          DLN2_I2C_CMD(0x41)
+
+#define DLN2_I2C_DEFAULT_HZ     (100 * 1000)
+// The longest transfer, of 256 bytes in each direction, takes 95 ms with the lowest one
+#define DLN2_I2C_MIN_HZ         (50 * 1000)
+#define DLN2_I2C_MAX_HZ         (1000 * 1000)
+#define DLN2_I2C_MAX_READ       256
 
 // Linux driver timeout is 200ms
 #define DLN2_I2C_TIMEOUT_US     (150 * 1000)
@@ -56,7 +68,8 @@ static bool dln2_i2c_enable(struct dln2_slot *slot, bool enable)
             return dln2_response_error(slot, res);
         }
 
-        i2c_init(i2c_default, 100 * 1000);
+        dln2_i2c_hz = DLN2_I2C_DEFAULT_HZ;
+        i2c_init(i2c_default, dln2_i2c_hz);
         gpio_set_function(scl, GPIO_FUNC_I2C);
         gpio_set_function(sda, GPIO_FUNC_I2C);
     } else {
@@ -71,6 +84,7 @@ static bool dln2_i2c_enable(struct dln2_slot *slot, bool enable)
         gpio_set_function(sda, GPIO_FUNC_NULL);
         gpio_set_function(scl, GPIO_FUNC_NULL);
         i2c_deinit(i2c_default);
+        dln2_i2c_hz = 0;
     }
 
     return dln2_response(slot, 0);
@@ -163,6 +177,85 @@ static bool dln2_i2c_write(struct dln2_slot *slot)
     return dln2_response(slot, msg->buf_len);
 }
 
+struct dln2_i2c_frequency_msg {
+    uint8_t port;
+    uint32_t hz;
+} TU_ATTR_PACKED;
+
+// Answers with the real one
+static bool dln2_i2c_pico_frequency(struct dln2_slot *slot)
+{
+    struct dln2_i2c_frequency_msg *msg = dln2_slot_header_data(slot);
+    uint32_t hz = msg->hz;
+
+    if (dln2_slot_header_data_size(slot) != sizeof(*msg))
+        return dln2_response_error(slot, DLN2_RES_INVALID_COMMAND_SIZE);
+    if (msg->port)
+        return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
+    if (!dln2_i2c_hz || hz < DLN2_I2C_MIN_HZ || hz > DLN2_I2C_MAX_HZ)
+        return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
+
+    dln2_i2c_hz = hz;
+    return dln2_response_u32(slot, i2c_set_baudrate(i2c_default, hz));
+}
+
+struct dln2_i2c_transfer_msg {
+    uint8_t port;
+    uint8_t addr;
+    uint8_t messages[];     // See i2c-bus.h
+} TU_ATTR_PACKED;
+
+// How much they read, or -1 if they are wrong
+static int dln2_i2c_check_messages(const uint8_t *msg, size_t size)
+{
+    int read = 0;
+
+    if (!size)
+        return -1;
+    while (size) {
+        if (size < 2)
+            return -1;
+        uint16_t header = get_unaligned_le16(msg), len = header & ~I2C_BUS_READ;
+        size_t used = 2;
+        if (header & I2C_BUS_READ)
+            read += len;
+        else
+            used += len;
+        if (!len || used > size || read > DLN2_I2C_MAX_READ)
+            return -1;
+        msg += used;
+        size -= used;
+    }
+    return read;
+}
+
+// Answers with the status, and then what was read
+static bool dln2_i2c_pico_transfer(struct dln2_slot *slot)
+{
+    // The response goes in the same buffer as the command
+    static uint8_t buf[DLN2_BUF_SIZE];
+    struct dln2_i2c_transfer_msg *msg = (struct dln2_i2c_transfer_msg *)buf;
+    uint8_t *status = dln2_slot_response_data(slot);
+    size_t size = dln2_slot_header_data_size(slot);
+
+    if (size < sizeof(*msg))
+        return dln2_response_error(slot, DLN2_RES_INVALID_COMMAND_SIZE);
+    memcpy(buf, dln2_slot_header_data(slot), size);
+    size -= sizeof(*msg);
+    if (msg->port)
+        return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
+    int read = dln2_i2c_check_messages(msg->messages, size);
+    if (!dln2_i2c_hz || msg->addr > 0x7f || read < 0)
+        return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
+
+    *status = i2c_bus_transfer(msg->addr, msg->messages, size, status + 1, DLN2_I2C_TIMEOUT_US);
+    if (*status == I2C_BUS_TIMEOUT) {
+        // The peripheral can be in the middle of something
+        i2c_init(i2c_default, dln2_i2c_hz);
+    }
+    return dln2_response(slot, 1 + (*status ? 0 : read));
+}
+
 bool dln2_handle_i2c(struct dln2_slot *slot)
 {
     struct dln2_header *hdr = dln2_slot_header(slot);
@@ -176,6 +269,10 @@ bool dln2_handle_i2c(struct dln2_slot *slot)
         return dln2_i2c_write(slot);
     case DLN2_I2C_READ:
         return dln2_i2c_read(slot);
+    case DLN2_I2C_PICO_FREQUENCY:
+        return dln2_i2c_pico_frequency(slot);
+    case DLN2_I2C_PICO_TRANSFER:
+        return dln2_i2c_pico_transfer(slot);
     default:
         LOG1("I2C: unknown command 0x%02x\n", hdr->id);
         return dln2_response_error(slot, DLN2_RES_COMMAND_NOT_SUPPORTED);

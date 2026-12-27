@@ -17,6 +17,7 @@
 #include "usbip.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
+#include "i2c-bus.h"
 #include "dln2.h"
 #include "cdc-uart.h"
 
@@ -97,6 +98,30 @@ int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len,
     for (size_t i = 0; i < len; i++)
         dst[i] = memory[memory_register++];
     return len;
+}
+
+// 0x51 refuses data, and 0x52 holds the bus
+uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
+{
+    (void)timeout_us;
+    if (addr == 0x51)
+        return I2C_BUS_NO_DATA;
+    if (addr == 0x52)
+        return I2C_BUS_TIMEOUT;
+    if (addr != 0x50)
+        return I2C_BUS_NO_ADDRESS;
+    for (const uint8_t *msg = messages; msg < messages + size;) {
+        size_t len = (msg[0] | msg[1] << 8) & ~I2C_BUS_READ;
+        if (msg[1] & 0x80) {
+            i2c_read_timeout_us(i2c_default, addr, rx, len, false, 0);
+            rx += len;
+            msg += 2;
+        } else {
+            i2c_write_timeout_us(i2c_default, addr, msg + 2, len, false, 0);
+            msg += 2 + len;
+        }
+    }
+    return I2C_BUS_OK;
 }
 
 int spi_write_read_blocking(spi_inst_t *spi, const uint8_t *src, uint8_t *dst, size_t len)

@@ -19,9 +19,11 @@ What a program needs to know to offer this board as a bridge. It was written for
 | UART | Nothing |
 | I2C, GPIO, ADC | `linux/60-pico-usb-io-board.rules` in `/etc/udev/rules.d`, or in `/usr/lib/udev/rules.d` for a package |
 | SPI | The same, and the module `linux/pico-spi` |
+| I2C with another clock or a repeated start | The same, and the module `linux/pico-i2c` |
 
 - **The rule** gives the board to the driver `dln2`, which only knows the identifier of another adapter, also in Linux 7.0.
-- **The module** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-spi`. It uses clang if the kernel was built with it.
+- **`pico-spi`** is needed because `spi-dln2` creates a controller without any device, so `/dev/spidev*` never appears, and Linux can't add one from user space. It is licensed as GPL-2.0-only OR MIT, and has a `dkms.conf`. To compile it: `make -C linux/pico-spi`. It uses clang if the kernel was built with it.
+- **`pico-i2c`** is optional. It takes the place of `i2c-dln2` only in this board, and has the same license.
 - **Permissions** are not in the rule. The program that uses the nodes must give them to its group.
 
 ## Buses
@@ -43,9 +45,9 @@ The two serial ports are interfaces 1 and 3, so a program that numbers them by i
 
 | | Value | |
 |---|---|---|
-| I2C clock | 100 kHz, fixed | Read |
+| I2C clock | 100 kHz, fixed. With `pico-i2c`, 50 kHz to 1 MHz | Read; with `pico-i2c`, seen |
 | I2C longest write, and longest read | 256 bytes each. More gives `EOPNOTSUPP` | Seen |
-| I2C no answer | `EREMOTEIO` | Seen |
+| I2C no answer | `EREMOTEIO`. With `pico-i2c`, `ENXIO` | Seen |
 | SPI modes | 0, 1, 2 and 3, with CS active low | Seen |
 | SPI clock | 1922 Hz to 62.5 MHz. Below that gives `EINVAL` | Read; the low end, seen |
 | SPI bits per word | 4 to 8 | Read; 9 and 16 are refused, seen |
@@ -54,8 +56,21 @@ The two serial ports are interfaces 1 and 3, so a program that numbers them by i
 
 ### I2C
 
+The name of the adapter says which driver it has: `dln2-i2c-*`, or `pico-i2c-*` with the module.
+
+With `i2c-dln2`:
+
 - **A write followed by a read releases the bus in between.** The driver sends two separate transfers, and the firmware can't know that they belong together. Most sensors accept it. A chip that requires a repeated start doesn't work, and another master could take the bus in the middle.
 - **Silence and a stuck bus give the same error.** The driver turns every error of the board into `EREMOTEIO`.
+
+With `pico-i2c`:
+
+- **All the messages of an `I2C_RDWR` go together**, with a repeated start in between. They must be for one address. They can read 256 bytes in total, and what they write plus 2 bytes for each message can't be more than 263. Anything else gives `EOPNOTSUPP`.
+- **The errors are different:** `ENXIO` if nobody answers at the address, `EIO` if the device refuses a byte, `ETIMEDOUT` if something holds the bus, and `EAGAIN` if another master won it.
+- **The clock** is in the file `bus_frequency` of the adapter, in Hz. It can be read by anybody, and written by root. The board rounds it, and reading it gives the real one.
+
+With both:
+
 - **It needs external pull-up resistors.** The firmware doesn't turn on the ones of the Pico.
 
 ### GPIO

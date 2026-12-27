@@ -49,8 +49,10 @@ class I2cMsg(ctypes.Structure):
                 ('buf', ctypes.c_void_p)]
 
 
+I2C_RDWR, I2C_M_RD = 0x0707, 1
+
+
 def i2c(fd, address, write=b'', read=0):
-    I2C_RDWR, I2C_M_RD = 0x0707, 1
     messages, out, into = [], ctypes.create_string_buffer(write, max(len(write), 1)), ctypes.create_string_buffer(max(read, 1))
     if write:
         messages.append(I2cMsg(address, 0, len(write), ctypes.addressof(out)))
@@ -92,6 +94,13 @@ def lengths_that_fail(transfer, lengths):
 
 def check_i2c(found):
     fd = opened(found['i2c'])
+    # The module pico-i2c, if it is installed
+    adapter = f"/sys/bus/i2c/devices/{found['i2c']}/"
+    ours = os.path.exists(adapter + 'bus_frequency')
+    with open(adapter + 'name') as file:
+        print('  the driver is', file.read().strip())
+    assert ours == (subprocess.run(['modinfo', 'pico-i2c'], capture_output=True).returncode == 0 and
+                    not os.path.exists('/etc/modprobe.d/no-pico-i2c.conf'))
     answers, errors = [], set()
     for address in range(0x08, 0x78):
         try:
@@ -100,7 +109,7 @@ def check_i2c(found):
         except OSError as error:
             errors.add(errno.errorcode[error.errno])
     print('  no answer is', errors)
-    assert answers == [0x50] and errors == {'EREMOTEIO'}
+    assert answers == [0x50] and errors == ({'ENXIO', 'EIO', 'ETIMEDOUT'} if ours else {'EREMOTEIO'})
 
     data = os.urandom(256)
     i2c(fd, 0x50, b'\0' + data[:255])
@@ -119,6 +128,47 @@ def check_i2c(found):
     for name, transfer in (('read', read), ('write', write)):
         print('  257 bytes,', name, lengths_that_fail(transfer, [257]))
         assert lengths_that_fail(transfer, [257]) == {257: errno.errorcode[errno.EOPNOTSUPP]}
+    if ours:
+        check_pico_i2c(fd, adapter + 'bus_frequency')
+
+
+def check_pico_i2c(fd, name):
+    def frequency(value=None):
+        if value is not None:
+            with open(name, 'w') as file:
+                file.write(value)
+        with open(name) as file:
+            return file.read().strip()
+    assert frequency() == '100000'
+    assert frequency('400000') == '400000'
+    for wrong in ('49999', '1000001', '-1', 'fast', ''):
+        try:
+            frequency(wrong)
+            assert wrong == '', wrong   # writing nothing does nothing
+        except OSError as error:
+            assert error.errno in (errno.EINVAL, errno.ERANGE), wrong
+    assert frequency() == '400000'
+
+    def messages(*all):
+        buffers = [ctypes.create_string_buffer(data, len(data)) if isinstance(data, bytes) else
+                   ctypes.create_string_buffer(data) for _, _, data in all]
+        array = (I2cMsg * len(all))(*(I2cMsg(address, flags, len(buffer), ctypes.addressof(buffer))
+                                      for (address, flags, _), buffer in zip(all, buffers)))
+        try:
+            fcntl.ioctl(fd, I2C_RDWR, struct.pack('PI4x', ctypes.addressof(array), len(all)))
+        except OSError as error:
+            return errno.errorcode[error.errno]
+        return [buffer.raw for (_, flags, _), buffer in zip(all, buffers) if flags & I2C_M_RD]
+    assert messages((0x50, 0, b'\0abcd'), (0x50, 0, b'\1'), (0x50, I2C_M_RD, 2), (0x50, I2C_M_RD, 1)) == [b'bc', b'd']
+    data = os.urandom(255)     # the read starts at the last byte, which wasn't written
+    assert messages((0x50, 0, b'\0' + data), (0x50, I2C_M_RD, 256))[0][1:] == data
+    assert messages((0x51, 0, b'\0')) == 'EIO'
+    assert messages((0x52, 0, b'\0')) == 'ETIMEDOUT'
+    assert messages((0x53, 0, b'\0'), (0x53, I2C_M_RD, 1)) == 'ENXIO'
+    # Two addresses, more than what fits, nothing, and a flag that the board can't do
+    for wrong in (((0x50, 0, b'\0'), (0x51, I2C_M_RD, 1)), ((0x50, 0, bytes(200)), (0x50, 0, bytes(60))),
+                  ((0x50, I2C_M_RD, 200), (0x50, I2C_M_RD, 57)), ((0x50, 0, b''),), ((0x50, 0x4000, b'\0'),)):
+        assert messages(*wrong) == errno.errorcode[errno.EOPNOTSUPP], wrong
 
 
 def check_spi(found):

@@ -8,6 +8,7 @@ Not released yet, nor tried on a real Pico.
 
 - **UART:** framing errors, parity errors, overruns and received breaks are reported to Linux, which counts them.
 - **Logic analyzer:** another firmware, `pico-logic.uf2`, with 16 channels and up to 100 MHz, for `sigrok-cli` and PulseView.
+- **I2C:** `linux/pico-i2c`, an optional kernel module that allows clocks from 50 kHz to 1 MHz, keeps the bus between a write and a read, and has a different error for each problem.
 - **RS-485:** a second firmware, `dln2-rs485.uf2`, controls the direction of a transceiver in each serial port.
 
 ### Fixed

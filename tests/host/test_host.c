@@ -6,6 +6,7 @@
 #include "tusb.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
+#include "i2c-bus.h"
 #include "dln2.h"
 #include "cdc-uart.h"
 
@@ -89,6 +90,14 @@ int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size
     memcpy(wire, src, len);
     wire_len = len;
     return len;
+}
+uint8_t i2c_bus_transfer(uint8_t addr, const uint8_t *messages, size_t size, uint8_t *rx, uint32_t timeout_us)
+{
+    (void)timeout_us;
+    memcpy(wire, messages, size);
+    wire_len = size;
+    memset(rx, 0x5a, 256);
+    return addr == 0x50 ? I2C_BUS_OK : I2C_BUS_NO_ADDRESS;
 }
 static bool pins[32];
 void gpio_put(uint pin, bool value) { pins[pin] = value; }
@@ -209,6 +218,54 @@ static void test_i2c(void)
     i2c_message(msg, 0x51, 1);
     transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x07), msg, 9);
     CHECK(RESULT == DLN2_RES_I2C_MASTER_SENDING_ADDRESS_FAILED);
+}
+
+/* The commands of linux/pico-i2c */
+static uint pico_i2c(const void *messages, size_t size)
+{
+    uint8_t msg[300] = { 0, 0x50 };
+    memcpy(msg + 2, messages, size);
+    wire_len = 0;
+    transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x41), msg, 2 + size);
+    return RESULT;
+}
+
+static void test_pico_i2c(void)
+{
+    uint8_t port = 0, msg[300] = { 0 };
+    #define FREQUENCY(hz) (transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x40), \
+                                    (uint8_t[]){ 0, (hz) & 255, (hz) >> 8 & 255, (hz) >> 16, 0 }, 5), RESULT)
+
+    // Nothing works before it is enabled
+    transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x02), &port, 1);
+    CHECK(FREQUENCY(400000) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\1\200", 2) == DLN2_RES_INVALID_VALUE);
+    transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x01), &port, 1);
+    CHECK(RESULT == 0);
+
+    CHECK(FREQUENCY(400000) == 0 && !memcmp(REPLY_DATA - 2, "\x80\x1a\x06\0", 4));
+    CHECK(FREQUENCY(50000) == 0 && FREQUENCY(1000000) == 0);
+    CHECK(FREQUENCY(49999) == DLN2_RES_INVALID_VALUE && FREQUENCY(1000001) == DLN2_RES_INVALID_VALUE);
+
+    // The longest write, and then the longest read
+    msg[1] = 1;
+    memset(msg + 2, 0x33, 256);
+    msg[258] = 0;
+    msg[259] = 0x81;
+    CHECK(pico_i2c(msg, 260) == 0 && wire_len == 260 && !memcmp(wire, msg, 260));
+    CHECK(REPLY_DATA[-2] == 0 && REPLY_DATA[-1] == 0x5a && REPLY_DATA[254] == 0x5a);
+    CHECK(transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x41), "\0\x51\1\200", 4) == 11);
+    CHECK(RESULT == 0 && REPLY_DATA[-2] == I2C_BUS_NO_ADDRESS);
+
+    // Nothing, half a message, an empty one, one longer than the command, and too much to read
+    CHECK(pico_i2c("", 0) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\1", 1) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\0\0", 2) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\0\200", 2) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\2\0x", 3) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\1\201", 2) == DLN2_RES_INVALID_VALUE);
+    CHECK(pico_i2c("\0\201\1\200", 4) == DLN2_RES_INVALID_VALUE);
+    CHECK(wire_len == 0);
 }
 
 /* Serial ports. The circuit sends `circuit`, and the host receives `host`. */
@@ -434,7 +491,7 @@ static void test_rs485(void)
 int main(void)
 {
     struct { const char *name; void (*run)(void); } tests[] = {
-        { "spi", test_spi }, { "i2c", test_i2c }, { "uart", test_uart },
+        { "spi", test_spi }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
         { "uart errors", test_uart_errors }, { "rs485", test_rs485 },
     };
     cdc_uart_init();

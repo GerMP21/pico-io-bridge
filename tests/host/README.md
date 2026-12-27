@@ -14,7 +14,7 @@ Sends to the firmware the messages that the Linux drivers send, and checks the r
 
 `check_linux.py` runs it, uses every bus through its device node, disconnects it and does it again.
 
-**Use a virtual machine.** It needs root and loads kernel modules. It also needs `linux/60-pico-usb-io-board.rules`, the `pico-spi` module and the modules `vhci-hcd`, `dln2`, `cdc-acm` and `spidev`.
+**Use a virtual machine.** It needs root and loads kernel modules. It also needs `linux/60-pico-usb-io-board.rules`, the `pico-spi` module, optionally `pico-i2c`, and the modules `vhci-hcd`, `dln2`, `cdc-acm` and `spidev`.
 
 ```
 $ ./build.sh    # the first time, because it downloads TinyUSB

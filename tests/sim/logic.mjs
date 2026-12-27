@@ -4,10 +4,10 @@
  * each sample, so that a lost, repeated or moved sample is seen. The simulator ignores the divider of the
  * clock of the PIO, so only its register is checked.
  */
-import { Pico } from './sim.mjs';
+import { Pico, check, finish } from './sim.mjs';
 
 const pico = new Pico(process.argv[2], 100e6);
-let count = 0, failures = 0;
+let count = 0;
 
 const machine = pico.pio.machines[0];
 const step = machine.step.bind(machine);
@@ -17,11 +17,6 @@ machine.step = () => {
   step();
   count++;
 };
-
-function check(name, right, detail = '') {
-  if (!right) failures++;
-  console.log(' ', name, right ? 'ok' : `FAILED ${detail}`);
-}
 
 function capture(flags, divider, samples, bytes, ms) {
   const d = divider - 1, n = samples / 4 - 1;
@@ -67,5 +62,4 @@ check('refuses compression', capture(0x138, 1, 1024, 1, 5).length === 0);
 check('refuses a rate that is too low', capture(0x38, 2097153, 1024, 1, 5).length === 0);
 check('works after that', capture(0x38, 1, 1024, 1, 50).length === 1024);
 
-console.log(failures ? `${failures} failures` : 'all passed');
-process.exit(failures ? 1 : 0);
+finish();

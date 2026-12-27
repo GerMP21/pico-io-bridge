@@ -27,7 +27,7 @@ This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io
 
 # Download
 
-The [releases](https://github.com/GerMP21/pico-usb-io-board/releases) have the compiled firmware, the udev rule and the kernel module. There are none yet. The last run of [Firmware](https://github.com/GerMP21/pico-usb-io-board/actions/workflows/firmware.yml) also has them, for people with a GitHub account.
+The [releases](https://github.com/GerMP21/pico-usb-io-board/releases) have the compiled firmware, the udev rule and the kernel modules. There are none yet. The last run of [Firmware](https://github.com/GerMP21/pico-usb-io-board/actions/workflows/firmware.yml) also has them, for people with a GitHub account.
 
 
 # RS-485
@@ -110,15 +110,16 @@ The firmware goes in the Pico, and this goes in the computer. Both are done only
 | Serial ports | Nothing, but the udev rule stops ModemManager from sending bytes to them |
 | I2C, GPIO and ADC | The udev rule |
 | SPI | The udev rule and the ```pico-spi``` module |
+| I2C faster than 100 kHz, or with a repeated start | The udev rule and the ```pico-i2c``` module |
 
-The rule is needed because the ```dln2``` driver of Linux doesn't know this board. The module, because Linux creates the SPI controller but no device for it.
+The rule is needed because the ```dln2``` driver of Linux doesn't know this board. The ```pico-spi``` module, because Linux creates the SPI controller but no device for it. The ```pico-i2c``` module, because the I2C driver of Linux has a fixed clock and releases the bus between a write and a read.
 
 **1. Check that the kernel has the drivers.** This must show five paths. The bus of a missing one will not work:
 ```
 $ modinfo -n dln2 i2c-dln2 spi-dln2 gpio-dln2 dln2-adc
 ```
 
-**2. Install the module**, only for SPI. It needs DKMS and the headers of the kernel, and also clang, LLVM and LLD if the kernel was built with clang. In CachyOS, which hasn't been tried, they are these, or ```linux-cachyos-lts-headers``` for its LTS kernel:
+**2. Install the modules** that you need. They need DKMS and the headers of the kernel, and also clang, LLVM and LLD if the kernel was built with clang. In CachyOS, which hasn't been tried, they are these, or ```linux-cachyos-lts-headers``` for its LTS kernel:
 ```
 $ sudo pacman -S --needed dkms clang llvm lld linux-cachyos-headers
 ```
@@ -126,6 +127,10 @@ Then, in any distribution:
 ```
 $ sudo cp -r linux/pico-spi /usr/src/pico-spi-0.14
 $ sudo dkms install pico-spi/0.14
+```
+```
+$ sudo cp -r linux/pico-i2c /usr/src/pico-i2c-0.14
+$ sudo dkms install pico-i2c/0.14
 ```
 
 **3. Install the rule:**
@@ -137,7 +142,16 @@ $ sudo udevadm control --reload
 **4. Connect the board again and check it.** There must be one ```spidev```, two ```ttyACM```, one ```gpiochip``` and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
 ```
 $ ls /dev/spidev* /dev/ttyACM* /dev/gpiochip*
-$ grep -l dln2 /sys/bus/i2c/devices/i2c-*/name /sys/bus/iio/devices/*/name
+$ grep -lE 'dln2|pico' /sys/bus/i2c/devices/i2c-*/name /sys/bus/iio/devices/*/name
+```
+
+**The I2C clock**, only with ```pico-i2c```, goes from 50 kHz to 1 MHz. It is 100 kHz each time that the board is connected. Here ```i2c-7``` is the bus:
+```
+$ echo 400000 | sudo tee /sys/bus/i2c/devices/i2c-7/bus_frequency
+```
+Most devices only go up to 400 kHz, and need stronger pull-up resistors than at 100 kHz, such as 2.2 kΩ. To set it always, write a rule in ```/etc/udev/rules.d/61-pico-i2c.rules```:
+```
+ACTION=="add", SUBSYSTEM=="i2c", ATTR{name}=="pico-i2c-*", ATTR{bus_frequency}="400000"
 ```
 
 Every bus can be used at the same time, but don't use GP16, GP18 or GP19 as GPIO, because SPI stops working. The nodes belong to root unless another rule gives them to a group.
@@ -149,6 +163,8 @@ Interpres doesn't recognize the board yet. [INTEGRATION.md](INTEGRATION.md) says
 $ sudo rm /etc/udev/rules.d/60-pico-usb-io-board.rules
 $ sudo dkms remove pico-spi/0.14 --all
 $ sudo rm -r /usr/src/pico-spi-0.14
+$ sudo dkms remove pico-i2c/0.14 --all
+$ sudo rm -r /usr/src/pico-i2c-0.14
 ```
 
 
@@ -159,7 +175,7 @@ $ sudo rm -r /usr/src/pico-spi-0.14
 
 # Release
 
-1. The version must be the same in ```version.h```, in ```linux/pico-spi/dkms.conf``` and in ```CHANGELOG.md```. ```./package.sh v0.14``` checks it.
+1. The version must be the same in ```version.h```, in the ```dkms.conf``` of both modules and in ```CHANGELOG.md```. ```./package.sh v0.14``` checks it.
 2. Push a tag. GitHub compiles, tests and publishes it. ```v0.14-rc.1``` makes a preliminary release:
 ```
 $ git tag v0.14-rc.1
@@ -171,7 +187,7 @@ A final one, such as ```v0.14```, is refused while the changelog says that the v
 
 # License
 
-Unless otherwise stated, all code and data is licensed under a [CC0 license](https://creativecommons.org/publicdomain/zero/1.0/). The kernel module in ```linux/pico-spi``` is GPL-2.0-only OR MIT.
+Unless otherwise stated, all code and data is licensed under a [CC0 license](https://creativecommons.org/publicdomain/zero/1.0/). The kernel modules in ```linux/pico-spi``` and ```linux/pico-i2c``` are GPL-2.0-only OR MIT.
 
 The [Openmoko Product ID](https://github.com/openmoko/openmoko-usb-oui) [1d50:6170](https://github.com/openmoko/openmoko-usb-oui/pull/35) can only be used under a [FOSS license](https://github.com/openmoko/openmoko-usb-oui#conditions).
 

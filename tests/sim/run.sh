@@ -14,4 +14,11 @@ if [ ! -e bootrom.mjs ]; then
     mv bootrom.tmp bootrom.mjs
 fi
 
-node logic.mjs "$BUILD_DIR/pico-logic.uf2"
+# At the same time, and each one's output in order
+node i2c.mjs "$BUILD_DIR/dln2.uf2" > i2c.log 2>&1 & i2c=$!
+result=0
+node logic.mjs "$BUILD_DIR/pico-logic.uf2" || result=1
+wait $i2c || result=1
+cat i2c.log
+rm i2c.log
+exit $result

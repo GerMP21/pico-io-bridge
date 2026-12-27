@@ -18,6 +18,7 @@ foreach(name dln2 dln2-rs485)
         dln2-pin.c
         dln2-gpio.c
         dln2-i2c.c
+        i2c-bus.c
         dln2-spi.c
         dln2-adc.c
         cdc-uart.c

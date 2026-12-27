@@ -75,6 +75,7 @@ static inline uint32_t clock_get_hz(int clock) { (void)clock; return 125000000; 
 typedef int i2c_inst_t;
 #define i2c_default ((i2c_inst_t *)0)
 static inline uint i2c_init(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
+static inline uint i2c_set_baudrate(i2c_inst_t *i2c, uint baud) { (void)i2c; return baud; }
 static inline void i2c_deinit(i2c_inst_t *i2c) { (void)i2c; }
 int i2c_read_timeout_us(i2c_inst_t *i2c, uint8_t addr, uint8_t *dst, size_t len, bool nostop, uint us);
 int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size_t len, bool nostop, uint us);

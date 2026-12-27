@@ -13,7 +13,7 @@ ACTION!="remove", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}==
 # is for it. The others belong to cdc_acm.
 ACTION=="add", SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_interface", ATTR{bInterfaceClass}=="ff", \
   ATTRS{idVendor}=="1d50", ATTRS{idProduct}=="6170", \
-  RUN{builtin}+="kmod load dln2 pico-spi", \
+  RUN{builtin}+="kmod load dln2 pico-i2c pico-spi", \
   RUN+="/bin/sh -c 'cd /sys/bus/usb/drivers/dln2 && { grep -q ^1d50.6170 new_id || echo 1d50 6170 ff > new_id; }'"
 
 # The device that the pico-spi module adds, and no other SPI device, is for spidev
