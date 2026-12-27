@@ -7,6 +7,8 @@
  *   I2C    a memory of 256 bytes at address 0x50, with one byte of register
  *   SPI    MISO joined to MOSI
  *   GPIO   GP3 joined to GP2
+ *          GP7 is the output of a generator. When GP6 rises it sends 100 pulses at once, and when GP6 falls
+ *          one that is so short that both of its edges arrive in the same interrupt.
  *   UART   RX joined to TX, in both ports. At some speeds everything arrives wrong: 300 baud with framing
  *          errors, 600 with parity errors, and 1200 with overruns.
  *   ADC    0.825 V, 1.65 V and 3.3 V in GP26, GP27 and GP28
@@ -249,8 +251,17 @@ bool gpio_get_dir(uint pin) { return pins[pin].out; }
 static void change_pin(uint pin, bool out, bool value)
 {
     bool before = gpio_get(3);
+    bool trigger = pins[6].out && pins[6].value;
     pins[pin].out = out;
     pins[pin].value = value;
+    if (pins[7].irqs) {
+        if (pin == 6 && !trigger && out && value) {
+            for (int i = 0; i < 200; i++)
+                gpio_callback(7, i % 2 ? GPIO_IRQ_EDGE_FALL : GPIO_IRQ_EDGE_RISE);
+        } else if (pin == 6 && trigger) {
+            gpio_callback(7, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
+        }
+    }
     uint32_t edge = gpio_get(3) ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL;
     if (gpio_get(3) != before && (pins[3].irqs & edge))
         gpio_callback(3, edge);

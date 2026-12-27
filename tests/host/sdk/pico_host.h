@@ -55,6 +55,8 @@ static inline void irq_set_enabled(uint number, bool enabled) { (void)number; (v
 static inline uint32_t save_and_disable_interrupts(void) { return 0; }
 static inline void restore_interrupts(uint32_t status) { (void)status; }
 
+#define __compiler_memory_barrier() __asm__ volatile ("" : : : "memory")
+
 typedef struct { int64_t period; } repeating_timer_t;
 typedef bool (*repeating_timer_callback_t)(repeating_timer_t *timer);
 bool add_repeating_timer_us(int64_t us, repeating_timer_callback_t callback, void *data, repeating_timer_t *timer);

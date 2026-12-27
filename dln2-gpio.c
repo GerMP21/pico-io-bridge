@@ -55,16 +55,22 @@
             (var) &= ~(1U << (n));  \
     } while (0)
 
+// The last value that was told to the host
 static uint32_t prev_values;
+// Pins with events for both edges
+static uint32_t change_pins;
 
 struct dln2_gpio_event {
     uint8_t gpio;
-    uint8_t events;
     uint8_t value;
 };
 
-#define DLN2_GPIO_MAX_EVENTS    32
+// The interrupt writes and the main loop reads. The indexes only grow, and wrap at 2^32.
+#define DLN2_GPIO_MAX_EVENTS    1024    // power of two
 static struct dln2_gpio_event dln2_gpio_events[DLN2_GPIO_MAX_EVENTS];
+static volatile uint32_t dln2_gpio_events_written;
+static volatile uint32_t dln2_gpio_events_read;
+// The host can know from it that some were lost, but the Linux driver ignores it
 uint16_t dln2_gpio_event_count;
 
 static const char *dln2_gpio_id_to_name(uint16_t id)
@@ -188,11 +194,12 @@ static bool dln2_gpio_pin_set_event_cfg(struct dln2_slot *slot)
     if (cmd->pin == LED_PIN)
         return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
 
+    gpio_set_irq_enabled(cmd->pin, GPIO_IRQ_LEVEL_LOW | GPIO_IRQ_LEVEL_HIGH | GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE, false);
     assign_bit(cmd->pin, prev_values, gpio_get(cmd->pin));
+    assign_bit(cmd->pin, change_pins, cmd->type == DLN2_GPIO_EVENT_CHANGE);
 
     switch (cmd->type) {
     case DLN2_GPIO_EVENT_NONE:
-        gpio_set_irq_enabled(cmd->pin, GPIO_IRQ_LEVEL_LOW | GPIO_IRQ_LEVEL_HIGH | GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE, false);
         break;
     // The Linux driver always uses this so we don't know which edge(s) it actually cares about.
     case DLN2_GPIO_EVENT_CHANGE:
@@ -304,23 +311,30 @@ static bool dln2_gpio_queue_event(struct dln2_gpio_event *event)
 
 void dln2_gpio_task(void)
 {
-    bool queued;
+    while (dln2_gpio_events_read != dln2_gpio_events_written) {
+        // Without a free slot it waits for the next time
+        if (!dln2_gpio_queue_event(&dln2_gpio_events[dln2_gpio_events_read % DLN2_GPIO_MAX_EVENTS]))
+            break;
+        dln2_gpio_events_read++;
+    }
+}
 
-    do {
-        queued = false;
-        uint32_t ints = save_and_disable_interrupts();
+static void dln2_gpio_add_event(uint gpio, bool value)
+{
+    assign_bit(gpio, prev_values, value);
+    dln2_gpio_event_count++;
 
-        if (dln2_gpio_events[0].events) {
-            if (dln2_gpio_queue_event(&dln2_gpio_events[0])) {
-                for (int i = 0; i < (DLN2_GPIO_MAX_EVENTS - 1); i++) {
-                    dln2_gpio_events[i] = dln2_gpio_events[i + 1];
-                }
-                dln2_gpio_events[DLN2_GPIO_MAX_EVENTS - 1].events = 0;
-                queued = true;
-            }
-        }
-        restore_interrupts(ints);
-    } while (queued);
+    if (dln2_gpio_events_written - dln2_gpio_events_read == DLN2_GPIO_MAX_EVENTS) {
+        LOG1("dln2_gpio_events is FULL\n");
+        return;
+    }
+
+    struct dln2_gpio_event *event = &dln2_gpio_events[dln2_gpio_events_written % DLN2_GPIO_MAX_EVENTS];
+    event->gpio = gpio;
+    event->value = value;
+    // The event must be complete before the main loop can see it
+    __compiler_memory_barrier();
+    dln2_gpio_events_written++;
 }
 
 static void dln2_gpio_irq_callback(uint gpio, uint32_t events)
@@ -328,55 +342,30 @@ static void dln2_gpio_irq_callback(uint gpio, uint32_t events)
     if (gpio >= DLN2_GPIO_NUM_PINS)
         return;
 
-    bool prev_value = get_bit(gpio, prev_values);
-    bool value;
+    bool rise = events & GPIO_IRQ_EDGE_RISE, fall = events & GPIO_IRQ_EDGE_FALL;
 
-    if (events == (GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE))
-        value = gpio_get(gpio);
-    else if (events == GPIO_IRQ_EDGE_FALL)
-        value = 0;
-    else if (events == GPIO_IRQ_EDGE_RISE)
-        value = 1;
-    else
+    LOG1("%s: gpio=%u events=0x%x\n", __func__, gpio, events);
+
+    if (!rise && !fall)
         return;
 
-    if (events == (GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE))
-        LOG2("B");
-    else if (events == GPIO_IRQ_EDGE_FALL)
-        LOG2("F");
-    else if (events == GPIO_IRQ_EDGE_RISE)
-        LOG2("R");
-    else {
-        LOG2("N\n");
+    if (!get_bit(gpio, change_pins)) {
+        dln2_gpio_add_event(gpio, rise);
         return;
     }
 
-    LOG1("%s: gpio=%u events=0x%x value=%u prev_value=%u %s\n",
-         __func__, gpio, events, value, prev_value, prev_value == value ? "SKIP" : "");
-
-    if (prev_value == value) {
-        LOG2(" X\n");
-        return;
+    if (rise && fall) {
+        // A pulse that was shorter than the time to get here
+        bool prev = get_bit(gpio, prev_values);
+        dln2_gpio_add_event(gpio, !prev);
+        dln2_gpio_add_event(gpio, prev);
+        // It has changed again
+        rise = gpio_get(gpio);
     }
 
-    assign_bit(gpio, prev_values, value);
-    dln2_gpio_event_count++;
-
-    uint i;
-    for (i = 0; i < DLN2_GPIO_MAX_EVENTS; i++) {
-        if (!dln2_gpio_events[i].events)
-            break;
-    }
-
-    if (i == DLN2_GPIO_MAX_EVENTS) {
-        LOG1("dln2_gpio_events is FULL\n");
-        return;
-    }
-
-    dln2_gpio_events[i].gpio = gpio;
-    dln2_gpio_events[i].events = events;
-    dln2_gpio_events[i].value = value;
-    LOG2("%u\n", value);
+    // The previous event could have told this one already
+    if (get_bit(gpio, prev_values) != rise)
+        dln2_gpio_add_event(gpio, rise);
 }
 
 void dln2_gpio_init(void)

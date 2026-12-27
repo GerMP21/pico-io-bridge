@@ -65,6 +65,11 @@ The two serial ports are interfaces 1 and 3, so a program that numbers them by i
 - **GP16, GP18 and GP19 are free while SPI is idle**, because the driver turns it off after a moment. A program that takes them as GPIO makes SPI fail. Don't offer them as GPIO if SPI is offered.
 - GP0, GP1, GP8 and GP9 are free until their serial port is opened for the first time. Then they stay taken until the board is disconnected. If GPIO took them before, the serial port opens but moves nothing, because USB has no way to say it.
 - Inputs have a pull-down resistor.
+- **Edges are announced by the board**, with interrupts, and it keeps up to 1024 while the computer is busy. A pulse of any length that the Pico notices is announced. **But Linux loses some, and doesn't say it:**
+  - Asking for **one edge**, rising or falling: the direction is always right, but events that arrive before Linux finishes with the previous one are joined. Of 100 pulses sent at once, between 72 and 98 were seen.
+  - Asking for **both edges**: Linux ignores which one the board announced, and reads the line again to decide it. **The direction can be wrong when the line changes fast**, and more are joined: of those 200 edges, 7 or 8 were seen, all with the same direction.
+  - The time of each event is when it reached the computer, not when it happened.
+  - So use it for buttons and slow signals. Don't present it as a count or a measure of pulses. The fastest reliable rate is unmeasured.
 
 ### ADC
 
@@ -108,9 +113,10 @@ This compiles nowhere yet. What that table can't express, and must be decided th
 1. `max_write_before_read` is described as "without releasing the bus", which this board can't do. It needs another limit shown to the user.
 2. The notes of `adc.rs` are about the MCP2221. Without a declared reference it will show no volts.
 3. The direction of RS-485 depends on the firmware, which only the product name tells.
-4. GP16, GP18 and GP19 must not be offered as GPIO.
-5. A `bcdDevice` older than `0014` must be refused.
-6. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
+4. This is the first bridge that announces edges, which `gpio.rs` says that none can. It must tell the user the limits of above.
+5. GP16, GP18 and GP19 must not be offered as GPIO.
+6. A `bcdDevice` older than `0014` must be refused.
+7. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
 
 `tests/host/emulator` can replace the board in its `tests/vm`.
 

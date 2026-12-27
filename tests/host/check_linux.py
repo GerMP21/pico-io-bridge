@@ -174,6 +174,30 @@ def check_gpio(found):
     events = os.read(into, 48 * 4)
     assert len(events) == 48 * 2, f'{len(events) / 48} events'
     opened.close()
+
+    # What Linux makes of 100 pulses at once, and of one that is too short
+    FALLING = 1 << 5
+    for name, flags in (('rising', RISING), ('falling', FALLING), ('both', RISING | FALLING)):
+        chip = opened(found['gpio'])
+        out, into = line(6, OUTPUT), line(7, INPUT | flags)
+        opened.all += [out, into]
+        os.set_blocking(into, False)
+        for value, what in ((1, '100 pulses'), (0, 'a short pulse')):
+            fcntl.ioctl(out, 0xc010b40f, struct.pack('QQ', value, 1))
+            events, end = [], time.monotonic() + 0.4
+            while time.monotonic() < end:
+                try:
+                    data = os.read(into, 48 * 256)
+                    events += [struct.unpack_from('QIIII', data, i) for i in range(0, len(data), 48)]
+                except BlockingIOError:
+                    time.sleep(0.001)
+            rise, fall = (sum(event[1] == kind for event in events) for kind in (1, 2))
+            print(f'  {what}, {name}: {rise} rise, {fall} fall')
+            # Linux joins events that arrive too fast, so not all of them are required
+            assert 1 <= rise + fall <= (100 if value else 1) * (2 if name == 'both' else 1)
+            assert name == 'both' or not (fall if name == 'rising' else rise)
+        opened.close()
+
     chip = opened(found['gpio'])
     time.sleep(3)  # the SPI driver frees its pins when it is idle
     refused = lengths_that_fail(lambda pin: os.close(line(pin, INPUT)) is None, range(29))

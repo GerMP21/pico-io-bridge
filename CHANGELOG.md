@@ -11,6 +11,7 @@ Not released yet, nor tried on a real Pico.
 
 ### Fixed
 
+- **GPIO:** a pulse shorter than the reaction of the firmware was lost, and now both of its edges are announced. Up to 1024 edges wait for the computer, instead of 32.
 - **UART:** a break can be sent. Current versions of Linux refused, because the ports didn't announce it.
 
 ### Changed
