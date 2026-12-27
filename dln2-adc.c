@@ -65,7 +65,7 @@ static bool dln2_adc_channel_enable(struct dln2_slot *slot, bool enable)
     LOG1("%s: port=%u chan=%u\n", enable ? "DLN2_ADC_CHANNEL_ENABLE" : "DLN2_ADC_CHANNEL_DISABLE", port_chan->port, port_chan->chan);
 
     if (port_chan->chan >= DLN2_ADC_NUM_CHANNELS)
-        dln2_response_error(slot, DLN2_RES_INVALID_CHANNEL_NUMBER);
+        return dln2_response_error(slot, DLN2_RES_INVALID_CHANNEL_NUMBER);
 
     uint16_t pin = port_chan->chan + 26;
 
@@ -112,7 +112,7 @@ static bool dln2_adc_channel_get_val(struct dln2_slot *slot)
     LOG1("DLN2_ADC_CHANNEL_GET_VAL: port=%u chan=%u\n", port_chan->port, port_chan->chan);
 
     if (port_chan->chan >= DLN2_ADC_NUM_CHANNELS)
-        dln2_response_error(slot, DLN2_RES_INVALID_CHANNEL_NUMBER);
+        return dln2_response_error(slot, DLN2_RES_INVALID_CHANNEL_NUMBER);
 
     uint16_t value = dln2_adc_read(port_chan->chan);
     put_unaligned_le16(value, dln2_slot_response_data(slot));
@@ -205,13 +205,8 @@ static bool dln2_adc_channel_set_cfg(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_NOT_IMPLEMENTED);
     }
 
-    /*
-     * FIXME:
-     * DLN_RES_INVALID_EVENT_PERIOD (0xAC)
-     * Defining the event configuration, you specified the invalid event period.
-     * It may occur, for example, if you set the zero event period for the ALWAYS event type.
-     * For details, read Digital Input Events.
-     */
+    if (cfg->type == DLN2_ADC_EVENT_ALWAYS && !cfg->period)
+        return dln2_response_error(slot, DLN2_RES_INVALID_EVENT_PERIOD);
 
     if (!dln2_response(slot, 0))
         return false;

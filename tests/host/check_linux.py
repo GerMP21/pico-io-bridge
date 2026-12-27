@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: CC0-1.0
+"""Uses every bus of the emulator through the drivers of Linux. Run it as root, in a virtual machine.
+
+It needs the modules vhci-hcd, dln2 and its functions, cdc-acm, spidev and linux/pico-spi, and udev with
+linux/60-pico-usb-io-board.rules. See README.md.
+"""
+import ctypes
+import errno
+import fcntl
+import glob
+import os
+import struct
+import subprocess
+import sys
+import termios
+import time
+import traceback
+import tty
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PATTERNS = {
+    'i2c': '/sys/bus/usb/devices/*:1.0/dln2-i2c*/i2c-*/i2c-dev/i2c-*',
+    'spi': '/sys/bus/usb/devices/*:1.0/dln2-spi*/spi_master/spi*/spi*/spidev/spidev*',
+    'gpio': '/sys/bus/usb/devices/*:1.0/dln2-gpio*/gpiochip*',
+    'adc': '/sys/bus/usb/devices/*:1.0/dln2-adc*/iio:device*',
+    'uart0': '/sys/bus/usb/devices/*:1.1/tty/ttyACM*',
+    'uart1': '/sys/bus/usb/devices/*:1.3/tty/ttyACM*',
+}
+
+
+def nodes(limit=20):
+    """Waits for every bus, and returns the name of each one."""
+    end = time.monotonic() + limit
+    while True:
+        found = {}
+        for bus, pattern in PATTERNS.items():
+            names = [os.path.basename(path) for path in glob.glob(pattern)]
+            names = [name for name in names if os.path.exists('/dev/' + name)]
+            if names:
+                found[bus] = names[0]
+        if len(found) == len(PATTERNS) or time.monotonic() > end:
+            return found
+        time.sleep(0.2)
+
+
+class I2cMsg(ctypes.Structure):
+    _fields_ = [('addr', ctypes.c_uint16), ('flags', ctypes.c_uint16), ('len', ctypes.c_uint16),
+                ('buf', ctypes.c_void_p)]
+
+
+def i2c(fd, address, write=b'', read=0):
+    I2C_RDWR, I2C_M_RD = 0x0707, 1
+    messages, out, into = [], ctypes.create_string_buffer(write, max(len(write), 1)), ctypes.create_string_buffer(max(read, 1))
+    if write:
+        messages.append(I2cMsg(address, 0, len(write), ctypes.addressof(out)))
+    if read:
+        messages.append(I2cMsg(address, I2C_M_RD, read, ctypes.addressof(into)))
+    array = (I2cMsg * len(messages))(*messages)
+    fcntl.ioctl(fd, I2C_RDWR, struct.pack('PI4x', ctypes.addressof(array), len(messages)))
+    return into.raw[:read]
+
+
+class Opened:
+    """Linux can't finish removing a board while a node is open, so they are closed after a failure too."""
+
+    def __init__(self):
+        self.all = []
+
+    def __call__(self, name, flags=os.O_RDWR):
+        self.all.append(os.open('/dev/' + name, flags))
+        return self.all[-1]
+
+    def close(self):
+        while self.all:
+            os.close(self.all.pop())
+
+
+opened = Opened()
+
+
+def lengths_that_fail(transfer, lengths):
+    failed = {}
+    for length in lengths:
+        try:
+            if not transfer(length):
+                failed[length] = 'wrong data'
+        except OSError as error:
+            failed[length] = errno.errorcode[error.errno]
+    return failed
+
+
+def check_i2c(found):
+    fd = opened(found['i2c'])
+    answers, errors = [], set()
+    for address in range(0x08, 0x78):
+        try:
+            i2c(fd, address, read=1)
+            answers.append(address)
+        except OSError as error:
+            errors.add(errno.errorcode[error.errno])
+    print('  no answer is', errors)
+    assert answers == [0x50] and errors == {'EREMOTEIO'}
+
+    data = os.urandom(256)
+    i2c(fd, 0x50, b'\0' + data[:255])
+    i2c(fd, 0x50, b'\xff' + data[255:])
+
+    def read(length):
+        return i2c(fd, 0x50, b'\0', length) == data[:length]
+    failed = lengths_that_fail(read, range(1, 257))
+    assert not failed, f'reads: {failed}'
+
+    def write(length):
+        i2c(fd, 0x50, b'\0' + data[:length - 1])
+        return True
+    failed = lengths_that_fail(write, range(1, 257))
+    assert not failed, f'writes: {failed}'
+    for name, transfer in (('read', read), ('write', write)):
+        print('  257 bytes,', name, lengths_that_fail(transfer, [257]))
+        assert lengths_that_fail(transfer, [257]) == {257: errno.errorcode[errno.EOPNOTSUPP]}
+
+
+def check_spi(found):
+    fd = opened(found['spi'])
+
+    def transfer(length, hz=1000000, bits=8):
+        out = ctypes.create_string_buffer(os.urandom(length), length)
+        into = ctypes.create_string_buffer(length)
+        message = struct.pack('QQIIHBBBBBB', ctypes.addressof(out), ctypes.addressof(into), length, hz,
+                              0, bits, 0, 0, 0, 0, 0)
+        fcntl.ioctl(fd, 0x40206b00, message)
+        return into.raw == out.raw
+    for mode in range(4):
+        fcntl.ioctl(fd, 0x40016b01, struct.pack('B', mode))
+        lengths = range(1, 300) if mode == 0 else [1, 256]
+        failed = lengths_that_fail(transfer, [*lengths, 1000, 4096])
+        assert not failed, f'mode {mode}: {failed}'
+    print('  4097 bytes:', lengths_that_fail(transfer, [4097]))
+    # Values that the hardware can't do are rejected
+    for change in ({'hz': 1000}, {'bits': 9}, {'bits': 16}):
+        try:
+            transfer(2, **change)
+        except OSError as error:
+            print(' ', change, errno.errorcode[error.errno])
+        else:
+            raise AssertionError(f'{change} was accepted')
+
+
+def check_gpio(found):
+    INPUT, OUTPUT, RISING = 1 << 2, 1 << 3, 1 << 4
+    chip = opened(found['gpio'])
+
+    def line(offset, flags):
+        # struct gpio_v2_line_request
+        request = bytearray(592)
+        struct.pack_into('I', request, 0, offset)
+        request[256:261] = b'check'
+        struct.pack_into('Q', request, 288, flags)
+        struct.pack_into('I', request, 560, 1)
+        fcntl.ioctl(chip, 0xc250b407, request)
+        return struct.unpack_from('i', request, 588)[0]
+
+    def get(fd):
+        return struct.unpack('QQ', fcntl.ioctl(fd, 0xc010b40e, struct.pack('QQ', 0, 1)))[0]
+
+    info = fcntl.ioctl(chip, 0x8044b401, bytes(68))
+    print('  lines:', struct.unpack_from('I', info, 64)[0])
+    out, into = line(2, OUTPUT), line(3, INPUT | RISING)
+    opened.all += [out, into]
+    for value in (1, 0, 1):
+        fcntl.ioctl(out, 0xc010b40f, struct.pack('QQ', value, 1))
+        assert get(into) == value
+    events = os.read(into, 48 * 4)
+    assert len(events) == 48 * 2, f'{len(events) / 48} events'
+    opened.close()
+    chip = opened(found['gpio'])
+    time.sleep(3)  # the SPI driver frees its pins when it is idle
+    refused = lengths_that_fail(lambda pin: os.close(line(pin, INPUT)) is None, range(29))
+    print('  lines that are not available:', refused)
+    # I2C, the chip select, and the ones that the Pico uses itself. The LED can't be an input.
+    assert sorted(refused) == [4, 5, 17, 23, 24, 25]
+
+
+def check_adc(found):
+    path = f'/sys/bus/iio/devices/{found["adc"]}/'
+    values = {}
+    for name in sorted(os.listdir(path)):
+        if name.endswith(('_raw', 'scale')):
+            with open(path + name) as file:
+                values[name] = file.read().strip()
+    print(' ', values)
+    assert [values[f'in_voltage{i}_raw'] for i in range(3)] == ['256', '512', '1023']
+    assert 'in_voltage3_raw' not in values
+
+
+def check_uart(found):
+    for name in ('uart0', 'uart1'):
+        for size in (5, 64, 5000):
+            fd = opened(found[name], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+            tty.setraw(fd)
+            modes = termios.tcgetattr(fd)
+            modes[2] |= termios.CLOCAL | termios.CREAD
+            modes[4] = modes[5] = termios.B115200
+            termios.tcsetattr(fd, termios.TCSANOW, modes)
+            # As Interpres does, because these lines reset some boards
+            fcntl.ioctl(fd, termios.TIOCMBIC, struct.pack('i', termios.TIOCM_DTR | termios.TIOCM_RTS))
+            data, received, sent = os.urandom(size), b'', 0
+            end = time.monotonic() + 10
+            while len(received) < size and time.monotonic() < end:
+                if sent < size:
+                    try:
+                        sent += os.write(fd, data[sent:sent + 256])
+                    except BlockingIOError:
+                        pass
+                try:
+                    received += os.read(fd, 4096)
+                except BlockingIOError:
+                    time.sleep(0.01)
+            opened.close()
+            assert received == data, f'{name}: {len(received)} of {size} bytes'
+
+
+def main():
+    failures = 0
+    # The second time, the board is connected again
+    for connection in (1, 2):
+        emulator = subprocess.Popen([os.path.join(HERE, 'emulator')])
+        try:
+            found = nodes()
+            print(f'connection {connection}:', found, flush=True)
+            missing = PATTERNS.keys() - found.keys()
+            failures += len(missing)
+            for bus, check in (('i2c', check_i2c), ('spi', check_spi), ('gpio', check_gpio),
+                               ('adc', check_adc), ('uart0', check_uart)):
+                if bus not in found:
+                    print(bus, 'MISSING')
+                    continue
+                try:
+                    print(bus, flush=True)
+                    check(found)
+                except (AssertionError, OSError):
+                    failures += 1
+                    print(f'{bus} FAILED:', traceback.format_exc(limit=-1).strip().splitlines()[-1][:600])
+                finally:
+                    opened.close()
+        finally:
+            emulator.terminate()
+            emulator.wait()
+        time.sleep(1)
+    with open('/sys/bus/usb/drivers/dln2/new_id') as file:
+        known = file.read()
+    print('identifiers of dln2:', known.split('\n'))
+    failures += known.count('1d50') != 1
+    print(f'{failures} failures' if failures else 'all passed')
+    return bool(failures)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

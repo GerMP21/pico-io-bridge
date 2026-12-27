@@ -43,6 +43,9 @@
 #define DLN2_SPI_CPOL                           (1 << 1)
 
 #define DLN2_SPI_MAX_XFER_SIZE          256
+// The hardware can do up to 16, but the transfers here move one byte per frame
+#define DLN2_SPI_MIN_BPW                4
+#define DLN2_SPI_MAX_BPW                8
 #define DLN2_SPI_ATTR_LEAVE_SS_LOW      (1 << 0)
 
 #define div_round_up(n,d)   (((n) + (d) - 1) / (d))
@@ -159,8 +162,9 @@ static bool dln2_spi_set_bpw(struct dln2_slot *slot)
     if (cmd->port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
 
-    // TODO: verify
-    // DLN2_RES_SPI_INVALID_FRAME_SIZE
+    if (cmd->bpw < DLN2_SPI_MIN_BPW || cmd->bpw > DLN2_SPI_MAX_BPW)
+        return dln2_response_error(slot, DLN2_RES_INVALID_VALUE);
+
     dln2_spi_config.bpw = cmd->bpw;
 
     return dln2_response(slot, 0);
@@ -408,7 +412,7 @@ static bool dln2_spi_get_supported_frame_sizes(struct dln2_slot *slot)
 
     memset(data, 0, 1 + 36);
     j = 1;
-    for (i = 4; i <= 16; i++)
+    for (i = DLN2_SPI_MIN_BPW; i <= DLN2_SPI_MAX_BPW; i++)
         data[j++] = i;
     data[0] = j - 1;
 

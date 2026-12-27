@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: CC0-1.0
-/* The few TinyUSB and pico-sdk declarations that the firmware needs, implemented in test_host.c */
-#ifndef _FAKE_TUSB_H_
-#define _FAKE_TUSB_H_
+/* The few pico-sdk declarations that the firmware needs, implemented in the programs of this directory */
+#ifndef _PICO_HOST_H_
+#define _PICO_HOST_H_
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -9,37 +9,15 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TU_ATTR_PACKED __attribute__((packed))
-#define TU_ASSERT(cond) do { if (!(cond)) return false; } while (0)
-#define __unused __attribute__((unused))
-
-#include "tusb_config.h"
-
 typedef unsigned int uint;
+#ifndef __unused
+#define __unused __attribute__((unused))
+#endif
 
-/* USB device */
-bool usbd_edpt_xfer(uint8_t rhport, uint8_t ep, uint8_t *buf, uint16_t len);
-bool tud_ready(void);
-
-typedef struct {
-    uint32_t bit_rate;
-    uint8_t stop_bits;
-    uint8_t parity;
-    uint8_t data_bits;
-} cdc_line_coding_t;
-
-bool tud_cdc_n_connected(uint8_t itf);
-void tud_cdc_n_get_line_coding(uint8_t itf, cdc_line_coding_t *coding);
-uint32_t tud_cdc_n_read(uint8_t itf, void *buf, uint32_t len);
-uint32_t tud_cdc_n_write(uint8_t itf, const void *buf, uint32_t len);
-uint32_t tud_cdc_n_write_available(uint8_t itf);
-uint32_t tud_cdc_n_write_flush(uint8_t itf);
-bool tud_cdc_n_write_clear(uint8_t itf);
-
-/* pico-sdk */
 #define PICO_UNIQUE_BOARD_ID_SIZE_BYTES 8
 typedef struct { uint8_t id[PICO_UNIQUE_BOARD_ID_SIZE_BYTES]; } pico_unique_board_id_t;
 void pico_get_unique_board_id(pico_unique_board_id_t *id);
+void pico_get_unique_board_id_string(char *id, uint len);
 
 #define PICO_DEFAULT_LED_PIN 25
 #define PICO_DEFAULT_I2C_SDA_PIN 4
@@ -51,9 +29,37 @@ void pico_get_unique_board_id(pico_unique_board_id_t *id);
 
 enum { GPIO_FUNC_SPI = 1, GPIO_FUNC_UART = 2, GPIO_FUNC_I2C = 3, GPIO_FUNC_NULL = 0x1f };
 #define GPIO_OUT 1
-static inline void gpio_init(uint pin) { (void)pin; }
-static inline void gpio_set_dir(uint pin, bool out) { (void)pin; (void)out; }
-static inline void gpio_set_function(uint pin, int func) { (void)pin; (void)func; }
+enum gpio_function { GPIO_FUNC_XIP };
+#define GPIO_IRQ_LEVEL_LOW  1u
+#define GPIO_IRQ_LEVEL_HIGH 2u
+#define GPIO_IRQ_EDGE_FALL  4u
+#define GPIO_IRQ_EDGE_RISE  8u
+typedef void (*gpio_irq_callback_t)(uint gpio, uint32_t events);
+void gpio_init(uint pin);
+void gpio_deinit(uint pin);
+void gpio_set_dir(uint pin, bool out);
+bool gpio_get(uint pin);
+bool gpio_get_out_level(uint pin);
+bool gpio_get_dir(uint pin);
+void gpio_pull_down(uint pin);
+void gpio_set_function(uint pin, int func);
+enum gpio_function gpio_get_function(uint pin);
+void gpio_set_irq_enabled(uint pin, uint32_t events, bool enabled);
+void gpio_set_irq_callback(gpio_irq_callback_t callback);
+#define IO_IRQ_BANK0 13
+static inline void irq_set_enabled(uint number, bool enabled) { (void)number; (void)enabled; }
+static inline uint32_t save_and_disable_interrupts(void) { return 0; }
+static inline void restore_interrupts(uint32_t status) { (void)status; }
+
+typedef struct { int64_t period; } repeating_timer_t;
+typedef bool (*repeating_timer_callback_t)(repeating_timer_t *timer);
+bool add_repeating_timer_us(int64_t us, repeating_timer_callback_t callback, void *data, repeating_timer_t *timer);
+bool cancel_repeating_timer(repeating_timer_t *timer);
+
+void adc_init(void);
+void adc_gpio_init(uint pin);
+void adc_select_input(uint input);
+uint16_t adc_read(void);
 static inline void sleep_us(uint64_t us) { (void)us; }
 void gpio_put(uint pin, bool value);
 

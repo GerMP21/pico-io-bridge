@@ -4,6 +4,8 @@
  * that the Linux drivers dln2, i2c-dln2 and spi-dln2 send, and checks what those drivers check.
  */
 #include "tusb.h"
+#include "pico/stdlib.h"
+#include "pico/unique_id.h"
 #include "dln2.h"
 #include "cdc-uart.h"
 
@@ -74,6 +76,9 @@ int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size
     return len;
 }
 void gpio_put(uint pin, bool value) { (void)pin; (void)value; }
+void gpio_init(uint pin) { (void)pin; }
+void gpio_set_dir(uint pin, bool out) { (void)pin; (void)out; }
+void gpio_set_function(uint pin, int func) { (void)pin; (void)func; }
 void pico_get_unique_board_id(pico_unique_board_id_t *id) { memset(id, 0, sizeof(*id)); }
 bool dln2_handle_gpio(struct dln2_slot *slot) { return dln2_response(slot, 0); }
 bool dln2_handle_adc(struct dln2_slot *slot) { return dln2_response(slot, 0); }
@@ -99,7 +104,13 @@ static int transfer(uint16_t handle, uint16_t id, const uint8_t *data, size_t le
         return -1;
     int size = in_len;
     memcpy(reply, in_buf, size);
+    // A message that fills its last packet needs an empty one, or the host doesn't know that it ended
+    in_buf = reply;
     dln2_xfer_in(size);
+    bool empty = !in_buf;
+    CHECK(empty == !(size % CFG_DLN2_BULK_ENPOINT_SIZE));
+    if (empty)
+        dln2_xfer_in(0);
     return size;
 }
 
