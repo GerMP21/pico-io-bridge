@@ -44,6 +44,7 @@ $ sudo apt install git cmake make g++ python3 gcc-arm-none-eabi libnewlib-arm-no
 
 Then:
 ```
+$ git clone https://github.com/GerMP21/pico-usb-io-board.git
 $ cd pico-usb-io-board
 $ ./build.sh
 ```
@@ -63,25 +64,53 @@ It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tri
 
 # Use from Linux
 
-**The serial ports** work by themselves, as ```/dev/ttyACM*```.
+The firmware goes in the Pico, and this goes in the computer. Both are done only once.
 
-**I2C, GPIO and ADC** need a udev rule, because the ```dln2``` driver of Linux doesn't know this board:
+| To use | The computer needs |
+|---|---|
+| Serial ports | Nothing |
+| I2C, GPIO and ADC | The udev rule |
+| SPI | The udev rule and the ```pico-spi``` module |
+
+The rule is needed because the ```dln2``` driver of Linux doesn't know this board. The module, because Linux creates the SPI controller but no device for it.
+
+**1. Check that the kernel has the drivers.** This must show five paths. The bus of a missing one will not work:
 ```
-$ sudo cp linux/60-pico-usb-io-board.rules /etc/udev/rules.d/
-$ sudo udevadm control --reload
+$ modinfo -n dln2 i2c-dln2 spi-dln2 gpio-dln2 dln2-adc
 ```
 
-**SPI** also needs a small module, because Linux creates the controller but no device for it. Install DKMS and the headers of the kernel, and then:
+**2. Install the module**, only for SPI. It needs DKMS and the headers of the kernel, and also clang, LLVM and LLD if the kernel was built with clang. In CachyOS, which hasn't been tried, they are these, or ```linux-cachyos-lts-headers``` for its LTS kernel:
+```
+$ sudo pacman -S --needed dkms clang llvm lld linux-cachyos-headers
+```
+Then, in any distribution:
 ```
 $ sudo cp -r linux/pico-spi /usr/src/pico-spi-0.13
 $ sudo dkms install pico-spi/0.13
 ```
 
-If the kernel was built with clang, such as the one of CachyOS, it also needs clang, LLVM and LLD. That case hasn't been tried.
+**3. Install the rule:**
+```
+$ sudo cp linux/60-pico-usb-io-board.rules /etc/udev/rules.d/
+$ sudo udevadm control --reload
+```
 
-Then connect the board again. The nodes belong to root unless another rule gives them to a group.
+**4. Connect the board again and check it.** There must be one ```spidev```, two ```ttyACM```, one ```gpiochip``` and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
+```
+$ ls /dev/spidev* /dev/ttyACM* /dev/gpiochip*
+$ grep -l dln2 /sys/bus/i2c/devices/i2c-*/name /sys/bus/iio/devices/*/name
+```
 
-[INTEGRATION.md](INTEGRATION.md) has every node, limit and error, for programs that use the board.
+Every bus can be used at the same time, but don't use GP16, GP18 or GP19 as GPIO, because SPI stops working. The nodes belong to root unless another rule gives them to a group.
+
+Interpres doesn't recognize the board yet. [INTEGRATION.md](INTEGRATION.md) says what it needs, and has every node, limit and error for any program that uses the board.
+
+**To remove it:**
+```
+$ sudo rm /etc/udev/rules.d/60-pico-usb-io-board.rules
+$ sudo dkms remove pico-spi/0.13 --all
+$ sudo rm -r /usr/src/pico-spi-0.13
+```
 
 
 # Test
