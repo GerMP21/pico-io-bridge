@@ -69,7 +69,7 @@ These are written by root, and go back to off each time that the board is connec
 | I2C clock | 100 kHz, fixed. With the module, 50 kHz to 1 MHz | Read; with the module, seen |
 | I2C longest write, and longest read | 256 bytes each. More gives `EOPNOTSUPP` | Seen |
 | I2C no answer | `EREMOTEIO`. With the module, `ENXIO` | Seen |
-| SPI modes | 0, 1, 2 and 3, with CS active low | Seen |
+| SPI modes | 0, 1, 2 and 3, with CS active low | Seen in the simulator |
 | SPI clock | 20 kHz to 50 MHz. Below that gives `EINVAL` | Read; the low end, seen with 1024 bytes |
 | SPI bits per word | 4 to 8 | Read; 9 and 16 are refused, seen |
 | SPI longest transfer | 4096 bytes, by `bufsiz` of `spidev`. The driver divides it in pieces of 256 without releasing CS | Seen; CS, read |

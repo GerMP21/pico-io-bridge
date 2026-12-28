@@ -73,4 +73,33 @@ for (const hz of [1000, 20000, 100000, 1000000, 50000000]) {
   check(`${hz} Hz isn't faster`, real <= Math.max(hz, 20000) && real > hz * 0.98, real);
   check(`${hz} Hz waits half a clock`, times.length === 5 && [before, after].every((us) => us >= half - 0.1 && us < half + 6), [real, before, after]);
 }
+
+// The clock and the mode are only changed with the peripheral off. The simulator doesn't reset it.
+const ENABLED = 2, resets = pico.mcu.peripherals[0x4000c];
+const reset = resets.writeUint32.bind(resets), write = spi.writeUint32.bind(spi);
+resets.writeUint32 = (offset, value) => {
+  if (offset === 0 && value & (1 << 16)) spi.control0 = spi.control1 = spi.clockDivisor = 0;
+  reset(offset, value);
+};
+let writes = 0, wrong = 0;
+spi.writeUint32 = (offset, value) => {
+  if (offset === 0 || offset === 0x10) {
+    writes++;
+    if (spi.control1 & ENABLED) wrong++;
+  }
+  write(offset, value);
+};
+for (const [mode, hz] of [[0, 1000000], [3, 100000], [2, 20000], [1, 50000000]]) {
+  command(0x12, 0, 1);
+  frequency(hz);
+  command(0x14, 0, mode);
+  writes = wrong = 0;
+  frequency(hz);
+  command(0x11, 0);
+  check(`mode ${mode} is set with the peripheral off`, writes > 0 && wrong === 0, [writes, wrong]);
+  // The idle level of the clock is the bit 6, and the edge is the bit 7
+  const idle = (spi.control0 >> 6) & 1, edge = (spi.control0 >> 7) & 1;
+  check('  it is the right one', idle === mode >> 1 && edge === (mode & 1), [idle, edge]);
+  check('  and then it is on', !!(spi.control1 & ENABLED) && Array.isArray(transfer()));
+}
 finish();

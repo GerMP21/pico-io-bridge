@@ -81,8 +81,12 @@ static void dln2_spi_set_clock(void)
         prescale += 2;
     uint postdiv = MIN(div_round_up(freq_in, (uint64_t)prescale * freq), 256);
 
+    // The registers are changed with the peripheral off, as newer versions of the pico-sdk do
+    uint32_t enabled = spi_get_hw(spi_default)->cr1 & SPI_SSPCR1_SSE_BITS;
+    hw_clear_bits(&spi_get_hw(spi_default)->cr1, SPI_SSPCR1_SSE_BITS);
     spi_get_hw(spi_default)->cpsr = prescale;
     hw_write_masked(&spi_get_hw(spi_default)->cr0, (postdiv - 1) << SPI_SSPCR0_SCR_LSB, SPI_SSPCR0_SCR_BITS);
+    hw_set_bits(&spi_get_hw(spi_default)->cr1, enabled);
     dln2_spi_config.real_freq = freq_in / (prescale * postdiv);
     LOG1("SPI: actual frequency: %uHz\n", dln2_spi_config.real_freq);
 }
@@ -126,10 +130,14 @@ static bool dln2_spi_enable(struct dln2_slot *slot, bool enable)
         }
 
         spi_init(spi_default, dln2_spi_config.freq);
+        // Off until the clock and the mode are set
+        hw_clear_bits(&spi_get_hw(spi_default)->cr1, SPI_SSPCR1_SSE_BITS);
         dln2_spi_set_clock();
 
-        spi_set_format(spi_default, dln2_spi_config.bpw, dln2_spi_config.mode & DLN2_SPI_CPOL,
-                       dln2_spi_config.mode & DLN2_SPI_CPHA, SPI_MSB_FIRST);
+        // They must be 0 or 1, and the bit of CPOL is 2
+        spi_set_format(spi_default, dln2_spi_config.bpw, !!(dln2_spi_config.mode & DLN2_SPI_CPOL),
+                       !!(dln2_spi_config.mode & DLN2_SPI_CPHA), SPI_MSB_FIRST);
+        hw_set_bits(&spi_get_hw(spi_default)->cr1, SPI_SSPCR1_SSE_BITS);
 
         gpio_set_function(sck, GPIO_FUNC_SPI);
         gpio_set_function(mosi, GPIO_FUNC_SPI);
