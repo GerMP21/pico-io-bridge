@@ -26,7 +26,7 @@ if [ -n "$TAG" ]; then
     fi
 fi
 
-name="pico-usb-io-board-${TAG:-v$version}"
+name="pico-io-bridge-${TAG:-v$version}"
 rm -rf dist
 mkdir dist
 cp "$BUILD_DIR/dln2.uf2" "dist/$name.uf2"

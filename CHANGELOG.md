@@ -33,6 +33,7 @@ Everything except the triggers needs the kernel module. What uses pins that were
 
 ### Changed
 
+- **Name:** the project is now Pico IO Bridge. The computer still shows the board as `Pico USB I/O Board`, and the udev rule has the same file name.
 - **Logic analyzer:** the longest capture is 221,760 samples, instead of 229,376. The ADC and the triggers use that memory.
 
 ## 0.14

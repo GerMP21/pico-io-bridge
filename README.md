@@ -1,6 +1,6 @@
-# Raspberry Pi Pico USB I/O Board
+# Pico IO Bridge
 
-This project turns the Raspberry Pi Pico into a USB I/O Board.
+This project turns the Raspberry Pi Pico into a bridge between a computer with Linux and a circuit, through USB.
 
 It implements the USB protocol used by the dln2 Linux drivers and in addition it has four serial ports, a logic analyzer, and [more](#what-it-has).
 
@@ -8,7 +8,7 @@ It implements the USB protocol used by the dln2 Linux drivers and in addition it
 
 UART0 to UART3 in the picture are the serial ports 1 to 4. In the [RS-485](#rs-485) firmware, GP2 and GP10 control the transceivers instead of PWM.
 
-This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io-board), and [Why this fork exists](#why-this-fork-exists) says what is different. The [wiki](https://github.com/notro/pico-usb-io-board/wiki) of the original project has more information.
+This is a fork of [notro/pico-usb-io-board](https://github.com/notro/pico-usb-io-board), and [Why this fork exists](#why-this-fork-exists) says what is different. **The computer still shows it as ```Pico USB I/O Board```**, the name of the original. The [wiki](https://github.com/notro/pico-usb-io-board/wiki) of the original project has more information.
 
 > **This version hasn't been tried on a real Pico yet.** It was tested with an emulated one and the drivers of Linux 7.0.
 
@@ -34,6 +34,28 @@ It exists for three reasons:
 | Tests | With a real Pico | Also without one, with the drivers of Linux and in a simulator |
 
 Most of that needs the module, and [Functions](#functions) says what works without it. The tests of the original run on a real Pico, and **this fork hasn't been tried on one yet**. The [changelog](CHANGELOG.md) has every change.
+
+
+# Why not just a Raspberry Pi?
+
+The names are similar, but they are different things. A **Raspberry Pi** (3, 4, 5 or Zero) is a computer, which runs Raspberry Pi OS, the old Raspbian. A **Raspberry Pi Pico** is a microcontroller. It can't run Raspberry Pi OS, and does nothing without a firmware.
+
+This firmware makes the Pico an accessory of the computer that is already there. The programs run in that computer, and Linux sees the pins of the Pico as its own devices.
+
+| | Raspberry Pi with its OS | Pico with this firmware |
+|---|---|---|
+| What it is | Another computer | A USB accessory |
+| Works without a computer | **Yes** | No |
+| Network, screen and camera | **Yes**, it depends on the model | No |
+| I2C, SPI, serial ports, 1-Wire and PWM | Yes. Most are off until they are configured | Yes. SPI, 1-Wire and PWM need the [kernel module](#use-from-linux) |
+| GPIO | **Faster to answer**, because the pins are of the computer itself | Each change goes through USB |
+| Analog inputs | No, it needs another chip | **3, of 12 bits** with the module |
+| Logic analyzer | Not included | **16 channels, up to 100 MHz** |
+| A wrong connection | Can break a computer | Most likely breaks a cheap board, but the computer isn't completely safe |
+| Tested | **By many people, for years** | Not yet with a real Pico |
+
+- **Use a Raspberry Pi** for something that works alone, such as a server or a weather station that is always on.
+- **Use this** to connect, measure and diagnose circuits from the computer where the work is done, without having to maintain another one.
 
 
 # What it has
@@ -384,7 +406,7 @@ The board doesn't have these functions: CAN, JTAG, SWD, nor I2C or SPI as a slav
 
 # Download
 
-The [releases](https://github.com/GerMP21/pico-usb-io-board/releases) have the compiled firmware, the udev rule and the kernel module. There are none yet. The last run of [Firmware](https://github.com/GerMP21/pico-usb-io-board/actions/workflows/firmware.yml) also has them, for people with a GitHub account.
+The [releases](https://github.com/GerMP21/pico-io-bridge/releases) have the compiled firmware, the udev rule and the kernel module. There are none yet. The last run of [Firmware](https://github.com/GerMP21/pico-io-bridge/actions/workflows/firmware.yml) also has them, for people with a GitHub account.
 
 
 # RS-485
@@ -458,8 +480,8 @@ $ sudo apt install git cmake make g++ python3 gcc-arm-none-eabi libnewlib-arm-no
 
 Then:
 ```
-$ git clone https://github.com/GerMP21/pico-usb-io-board.git
-$ cd pico-usb-io-board
+$ git clone https://github.com/GerMP21/pico-io-bridge.git
+$ cd pico-io-bridge
 $ ./build.sh
 ```
 
@@ -470,7 +492,7 @@ It was built with GCC 13.2 for ARM, of Ubuntu 24.04. Newer ones haven't been tri
 
 # Install
 
-This puts the firmware **in the Pico**. The firmware is the program that the Pico runs, and it is one file: ```dln2.uf2```. If the file came from a release, its name is like ```pico-usb-io-board-v0.15.uf2```. The name doesn't matter.
+This puts the firmware **in the Pico**. The firmware is the program that the Pico runs, and it is one file: ```dln2.uf2```. If the file came from a release, its name is like ```pico-io-bridge-v0.15.uf2```. The name doesn't matter.
 
 While the Pico is in its installation mode, the computer sees it as a USB drive, like a pen drive. Installing is copying the file to that drive. Nothing has to be soldered, and no program is needed.
 
