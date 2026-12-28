@@ -11,6 +11,7 @@
  *   GPIO   GP3 joined to GP2
  *          GP7 is the output of a generator. When GP6 rises it sends 100 pulses at once, and when GP6 falls
  *          one that is so short that both of its edges arrive in the same interrupt.
+ *          GP13 is another generator, which sends 1500 pulses at once when GP12 rises, more than what the board keeps.
  *          GP21 changes every 2 ms
  *          The board also announces a change in GP22 every 100 ms, which nobody asked for. Linux must ignore it.
  *   1-Wire two thermometers DS18B20, with 21.5 °C and -10.125 °C
@@ -67,7 +68,7 @@ static void interrupt(uint pin, uint32_t edges)
 static void change_pin_and_pull(uint pin, bool out, bool value, bool up)
 {
     bool before = gpio_get(3);
-    bool trigger = pins[6].out && pins[6].value;
+    bool trigger = pins[6].out && pins[6].value, flood = pins[12].out && pins[12].value;
     pins[pin].out = out;
     pins[pin].value = value;
     pins[pin].up = up;
@@ -76,6 +77,10 @@ static void change_pin_and_pull(uint pin, bool out, bool value, bool up)
             interrupt(7, i % 2 ? GPIO_IRQ_EDGE_FALL : GPIO_IRQ_EDGE_RISE);
     } else if (pin == 6 && trigger) {
         interrupt(7, GPIO_IRQ_EDGE_FALL | GPIO_IRQ_EDGE_RISE);
+    }
+    if (pin == 12 && !flood && out && value) {
+        for (int i = 0; i < 3000; i++)
+            interrupt(13, i % 2 ? GPIO_IRQ_EDGE_FALL : GPIO_IRQ_EDGE_RISE);
     }
     uint32_t edge = gpio_get(3) ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL;
     if (gpio_get(3) != before)

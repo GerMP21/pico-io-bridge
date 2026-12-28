@@ -263,7 +263,7 @@ static umode_t pico_onewire_is_visible(struct kobject *kobj, struct attribute *a
 	return pico_gpio_onewire(kobj_to_dev(kobj)) ? attr->mode : 0;
 }
 
-static const struct attribute_group pico_onewire_group = {
+const struct attribute_group pico_onewire_group = {
 	.attrs = pico_onewire_attrs,
 	.is_visible = pico_onewire_is_visible,
 };
@@ -301,7 +301,5 @@ struct pico_onewire *pico_onewire_create(struct platform_device *pdev)
 {
 	return NULL;
 }
-static const struct attribute_group pico_onewire_group = { };
+const struct attribute_group pico_onewire_group = { };
 #endif
-
-const struct attribute_group *pico_gpio_groups[] = { &pico_onewire_group, NULL };

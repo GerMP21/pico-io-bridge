@@ -35,8 +35,8 @@ What a program needs to know to offer this board as a bridge. **Read [Functions]
 | SPI | `:1.0/dln2-spi*/…/spidev*.0` | MISO GP16, CS GP17, SCK GP18, MOSI GP19 |
 | More SPI chips | `…/spidev*.1`, `.2` and `.3` | CS GP20, GP21, GP22 |
 | 1-Wire | `/sys/bus/w1/devices/<name>`, with the name in `:1.0/dln2-gpio*/onewire_master` | GP11 |
-| PWM | `:1.0/dln2-gpio*/pwm/pwmchip*` | GP2, GP3, GP10 |
-| GPIO | `:1.0/dln2-gpio*/gpiochip*` | The number of the line is the one of the GP |
+| PWM | `:1.0/dln2-gpio*/pwm/pwmchip*`, and since Linux 6.17 `/dev` has a node with that name | GP2, GP3, GP10 |
+| GPIO | `:1.0/dln2-gpio*/gpiochip*`. There can be [another one](#gpio), of PWM | The number of the line is the one of the GP |
 | ADC | `:1.0/dln2-adc*/iio:device*` | Channels 0 to 2 are GP26 to GP28 |
 | UART | `:1.1/tty/ttyACM*` | TX GP0, RX GP1 |
 | UART | `:1.3/tty/ttyACM*` | TX GP8, RX GP9 |
@@ -56,7 +56,7 @@ These are written by root, and go back to off each time that the board is connec
 | 1-Wire | `:1.0/dln2-gpio*/onewire` | `0`, `1` |
 | Second I2C | `:1.0/dln2-i2c*/second_bus` | `0`, `1` |
 | More SPI chips | `:1.0/dln2-spi*/extra_chip_selects` | A list, such as `1-2` or `1,3`. An empty one turns them off |
-| PWM | `export` of its `pwmchip` | The channel |
+| PWM | `export` of its `pwmchip`, or requesting the channel in its node | The channel |
 
 - A pin in use as GPIO gives `EBUSY`. Once turned on, the pin gives `EBUSY` as GPIO.
 - If the file doesn't exist, the firmware or the module is older than 0.15.
@@ -115,9 +115,14 @@ Always:
 ### PWM
 
 - **It drives the circuit, and can move something.** Treat `enable` as a write that needs permission, and the pins as outputs of 3.3 V.
-- **It goes on after the program that started it ends**, until `enable` is 0, `unexport`, or a USB reset. A program that is responsible for it must turn it off itself.
+- **Prefer the node `/dev/pwmchip*`**, which exists since Linux 6.17. Its `ioctl` are in `linux/pwm.h`. All of this was seen:
+  - **The signal stops when the program closes it**, also if it is killed, and the pin is an input again.
+  - `PWM_IOCTL_ROUNDWF` says what the board can do without doing it, and `PWM_IOCTL_GETWF` what it is doing: 20 ms with a pulse of 1.5 ms are 19,999,960 and 1,499,780 ns. `PWM_IOCTL_SETEXACTWF` gives `EDOM` if it isn't exact.
+  - The pulse can only be at the start of the period, or at its end with `duty_offset_ns`. Any other offset is ignored.
+  - A period of 0 stops the signal, and the pin stays low, or **high if the pulse was at the end**. Closing the node releases it.
+- **With the files of `/sys`, the signal goes on after the program ends**, until `enable` is 0, `unexport`, or a USB reset. A program that is responsible for it must turn it off itself. A channel in use by one of the two ways gives `EBUSY` in the other.
 - See also [when the computer sleeps or shuts down](#when-the-computer-sleeps-or-shuts-down).
-- The period goes from 20 ns to 167,114,250 ns. Outside it gives `EINVAL`. The period and the pulse are rounded down to what the board can do: 20 ms are 19.99996 ms.
+- The period goes from 20 ns to 167,114,250 ns. Outside it gives `EINVAL`. The period and the pulse are rounded down to what the board can do: 20 ms are 19.99996 ms. Since Linux 6.17, with an inverted signal it is the high part that is rounded down.
 - Channels 0 and 1 share the period. A different one while the other is on gives `EBUSY`.
 - In the RS-485 firmware, channels 0 and 2 give `EBUSY`.
 
@@ -127,13 +132,13 @@ The board doesn't turn off its outputs by itself. If it did it while the compute
 
 | | GPIO output | PWM |
 |---|---|---|
-| The computer sleeps | **Stays as it was** | Linux turns off the exported channels, and turns them on again when it wakes up |
-| The computer shuts down | **Stays as it was**, if the program didn't release the line | **Goes on** |
+| The computer sleeps | **Stays as it was** | With `/sys`, Linux turns it off, and turns it on again when it wakes up. **With `/dev/pwmchip*`, it goes on** |
+| The computer shuts down | **Stays as it was**, if the program didn't release the line | **With `/sys`, it goes on.** With `/dev/pwmchip*`, it stops when the program ends |
 | The USB is reset, such as when the computer starts again | Goes off | Goes off |
 | The board loses its power | Goes off | Goes off |
 
 - **Turn off the outputs before the computer sleeps or shuts down**, if they can do any harm.
-- **PWM can start to move something when the computer wakes up**, without any program asking for it.
+- **PWM of `/sys` can start to move something when the computer wakes up**, without any program asking for it.
 - After a USB reset, also if it happens when the computer wakes up, a program has to ask for its lines and channels again.
 - This comes from the code of the firmware and of Linux 6.8 and 7.0. It hasn't been tried with a real computer that sleeps.
 
@@ -149,11 +154,17 @@ The board doesn't turn off its outputs by itself. If it did it while the compute
 
 The `label` of the chip says which driver it has: `dln2`, or `pico-gpio` with the module.
 
+**Choose the chip by its label.** Since Linux 6.17, if it was built with `CONFIG_PWM_PROVIDE_GPIO`, it also offers the three channels of PWM as another `gpiochip` of the same device, with the label `dln2-gpio.*`. Don't use it: it takes the pin, and then gives `EINVAL`.
+
 With `pico-gpio`:
 
 - **Every edge arrives, in order and with its own direction.** Of 100 pulses sent at once, the 200 edges were seen. In the simulator, 1000 edges with 10 µs between them were too. Pulses that are closer than the Pico can attend, a few microseconds, can still be missed. One that is alone can be as short as 0.1 µs.
 - **Ask for room for the events**, with `event_buffer_size`. Linux only keeps 16 for each line by default, and forgets the oldest ones. `line_seqno` has a gap when that happens. The most is 1024.
-- If the board had no room, the kernel log says `some edges were lost`. It keeps 1024, and the driver as many more.
+- **If the board or the driver had no room, the file `:1.0/dln2-gpio*/edges_lost` grows.** The board keeps 1024 edges, and the driver as many more. The kernel log says it too.
+  - It counts how many times it happened, in all the lines since the board was connected, and not how many edges.
+  - **The board only says it with the next edge that arrives.** If the lines stay quiet after losing some, the file doesn't know it yet.
+  - It doesn't count what Linux forgets because the program asked for too little room. `line_seqno` says that.
+  - If it doesn't exist, the module is older, and nothing but the log says it.
 - **The time of each event is when it reached the computer, not when it happened.** Linux writes it, and a driver can't change it. For exact times, use the logic analyzer.
 - **Pull resistors** work: `BIAS_PULL_UP`, `BIAS_PULL_DOWN` and `BIAS_DISABLED`. They are of about 50 kΩ, too weak for I2C.
 - **Open drain and open source** work, and reading the line gives its real level, so it can be seen if another device holds it.
@@ -181,7 +192,6 @@ The file `name` says which driver it has: `dln2-adc`, or `pico-adc` with the mod
   - The board keeps 2048 samples while it does something else: 41 ms at the highest speed. An I2C transfer of 100 ms made it lose some, and the kernel log said it.
   - While it records, any other reading of the ADC gives `EBUSY`.
 - **`dln2-adc`** has 1024 steps. Its scale is in a file called `scale`, not `in_voltage_scale`, and it is wrong: it says 0.003222656, which are volts. Ignore it and use 3300 / 1024 mV for each step.
-- **Interpres needs a change for either:** `adc.rs` takes for granted 1024 steps, and that a scale of 1 mV or less is unknown.
 
 ### UART
 
@@ -207,45 +217,6 @@ It is the last serial port, `:1.9/tty/ttyACM*`, and works while everything else 
 - Offer only rates that divide 100 MHz exactly. The driver rounds the others and only says it with `-l 3`.
 - Nothing arrives until the capture ends, so there is no progress to show.
 - Only one program can use the port, and its access is the one of `ttyACM*`, not the one of a USB device.
-
-## An entry for Interpres
-
-```rust
-Bridge {
-    name: "Pico USB I/O Board",
-    slug: "pico",
-    vendor: 0x1d50,
-    products: &[0x6170],
-    protocols: &[Protocol::I2c, Protocol::Gpio, Protocol::Adc, Protocol::Uart, Protocol::Spi, Protocol::Logic],
-    i2c: Some(I2cLimits { clock_hz: 100_000, max_write: 256, max_read: 256, max_write_before_read: 256 }),
-    spi: Some(SpiLimits {
-        modes: &[0, 1, 2, 3],
-        clock_hz: Some((20_000, 50_000_000)),
-        cs_high: false,
-        max_transfer: 4096,
-        max_segment: 4096,
-    }),
-    no_answer: Some(Errno::NXIO),
-    no_answer_is_ambiguous: false,
-},
-```
-
-It is for the board with the module, which SPI needs anyway. Without it, `no_answer` is `Errno::REMOTEIO`, and `no_answer_is_ambiguous` is `true`.
-
-This compiles nowhere yet. What that table can't express, and must be decided there:
-
-1. `max_write_before_read` is described as "without releasing the bus", which this board can't do without the module. The clock is the initial one, and with the module `bus_frequency` can change it.
-2. The notes of `adc.rs` are about the MCP2221. Without a declared reference it will show no volts.
-3. The direction of RS-485 depends on the firmware, which only the product name tells.
-4. This is the first bridge that announces edges, which `gpio.rs` says that none can. The label of the chip says if all of them arrive.
-5. GP16, GP18 and GP19 must not be offered as GPIO.
-6. A `bcdDevice` older than `0014` must be refused, and what is new in `0015` not offered with `0014`.
-7. `logic.rs` always uses the driver `fx2lafw` and the USB address. The analyzer needs `ols` and the serial port `:1.9`, which must not appear as a UART.
-8. Its `CLAUDE.md` says that the tool uses no custom microcontroller board, and ADR 0005 lists the bridges. Both need a decision first.
-9. 1-Wire, PWM and recordings have no protocol there. PWM needs permission and a declared voltage, because it drives the circuit. 1-Wire needs permission too, also to read a temperature.
-10. A board can have two I2C buses and four SPI chips, so one of each can't be taken for granted.
-
-`tests/host/emulator` can replace the board in its `tests/vm`.
 
 ## Versions
 
