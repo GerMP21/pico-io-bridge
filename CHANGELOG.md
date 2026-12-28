@@ -17,9 +17,11 @@ Everything except the triggers needs the kernel module. What uses pins that were
 
 ### Fixed
 
+- **SPI:** the modes 2 and 3 worked as the mode 1, with the wrong idle level of the clock.
 - **SPI:** a slow transfer timed out in Linux while the board was still making it, and the next one could receive its data without any error. The slowest clock is now 20 kHz, instead of 1537 Hz, and Linux refuses slower ones.
 - **SPI:** the clock could be almost the double of what the program asked, such as 195 kHz for 100 kHz. Now it is never faster.
 - **SPI:** the wait between the chip select and the data was longer for fast clocks and shorter for slow ones. Now it is half a clock.
+- **SPI:** the clock and the mode are changed with the peripheral off, as newer versions of the pico-sdk do.
 - **I2C:** Linux repeated a transfer up to three times if another master won the bus. Now the program gets `EAGAIN`.
 
 ### Changed

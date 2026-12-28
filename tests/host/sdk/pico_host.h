@@ -94,10 +94,13 @@ int i2c_write_timeout_us(i2c_inst_t *i2c, uint8_t addr, const uint8_t *src, size
 typedef int spi_inst_t;
 #define spi_default ((spi_inst_t *)0)
 #define SPI_MSB_FIRST 1
-typedef struct { uint32_t cr0, cpsr; } spi_hw_t;
+typedef struct { uint32_t cr0, cr1, cpsr; } spi_hw_t;
 extern spi_hw_t spi_host;
 #define SPI_SSPCR0_SCR_LSB 8
 #define SPI_SSPCR0_SCR_BITS 0xff00
+#define SPI_SSPCR1_SSE_BITS 2
+static inline void hw_set_bits(uint32_t *reg, uint32_t mask) { *reg |= mask; }
+static inline void hw_clear_bits(uint32_t *reg, uint32_t mask) { *reg &= ~mask; }
 static inline spi_hw_t *spi_get_hw(spi_inst_t *spi) { (void)spi; return &spi_host; }
 static inline uint spi_clock_hz(void) { return 100000000 / (spi_host.cpsr * ((spi_host.cr0 >> SPI_SSPCR0_SCR_LSB) + 1)); }
 static inline void hw_write_masked(uint32_t *reg, uint32_t values, uint32_t mask) { *reg = (*reg & ~mask) | (values & mask); }
