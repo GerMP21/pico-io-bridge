@@ -124,6 +124,16 @@ The USB identifier is ```1d50:6170```. The numbers of ```i2c-0```, ```ttyACM0```
 - The pins of a serial port stay taken until the board is disconnected, also after closing the port.
 - **All the pins are 3.3 V. 5 V destroys them.**
 
+## When the computer sleeps or shuts down
+
+**Don't connect anything that could be dangerous if it stays on.** If the USB port keeps its power, the board does too:
+
+- **A GPIO output stays as it was** while the computer sleeps, and can stay so after it shuts down.
+- **PWM goes on after a shutdown.** When the computer sleeps, Linux turns it off, and **turns it on again when it wakes up**.
+- Everything goes off when the USB is reset, such as when the computer starts again, or when the board is unplugged.
+
+The board doesn't turn them off by itself because Linux would wake up believing that they are still on. To be sure, unplug the board. The details are in [INTEGRATION.md](INTEGRATION.md#when-the-computer-sleeps-or-shuts-down).
+
 ## I2C
 
 Talks to sensors, memories, displays and other chips with two wires. It is the master of one bus, or of [two](#the-second-bus).
