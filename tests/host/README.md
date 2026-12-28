@@ -24,7 +24,7 @@ $ make -C tests/host emulator
 # tests/host/check_logic.py
 ```
 
-With names, `check_linux.py` only does those checks: `i2c`, `second-i2c`, `spi`, `chip-selects`, `gpio`, `onewire`, `pwm`, `adc`, `adc-recording`, `uart`, `uart-errors` and `reconnect`. `check_logic.py` has two parts, `captures` and `triggers`.
+With names, `check_linux.py` only does those checks: `i2c`, `second-i2c`, `spi`, `chip-selects`, `gpio`, `onewire`, `pwm`, `pwm-device`, `adc`, `adc-recording`, `uart`, `uart-errors` and `reconnect`. `check_logic.py` has two parts, `captures` and `triggers`.
 
 It passed with Linux 7.0 of Ubuntu.
 

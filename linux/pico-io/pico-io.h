@@ -19,7 +19,7 @@ u16 pico_version(struct device *dev);
 struct pico_onewire;
 struct pico_onewire *pico_onewire_create(struct platform_device *pdev);
 struct pico_onewire *pico_gpio_onewire(struct device *dev);
-extern const struct attribute_group *pico_gpio_groups[];
+extern const struct attribute_group pico_onewire_group;
 
 /* PWM is part of the GPIO device too */
 int pico_pwm_create(struct platform_device *pdev);

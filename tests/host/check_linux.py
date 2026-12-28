@@ -41,6 +41,16 @@ if not MODULE:
     del PATTERNS['spi']
 
 
+def gpio_label(name):
+    """Since Linux 6.17 the channels of PWM can be another chip of the same device."""
+    try:
+        with open('/dev/' + name, 'rb') as chip:
+            # struct gpiochip_info
+            return fcntl.ioctl(chip, 0x8044b401, bytes(68))[32:64].split(b'\0')[0].decode()
+    except OSError:
+        return None
+
+
 def nodes(limit=20):
     """Waits for every bus, and returns the name of each one."""
     end = time.monotonic() + limit
@@ -50,6 +60,8 @@ def nodes(limit=20):
             names = [os.path.basename(path) for path in glob.glob(pattern)]
             # Only the driver of dln2 has a node of the ADC, for its buffer
             names = [name for name in names if bus == 'adc' or os.path.exists('/dev/' + name)]
+            if bus == 'gpio':
+                names = [name for name in names if gpio_label(name) == ('pico-gpio' if MODULE else 'dln2')]
             if names:
                 found[bus] = names[0]
         if len(found) == len(PATTERNS) or time.monotonic() > end:
@@ -389,6 +401,21 @@ def check_gpio_module(found):
     struct.pack_into('I', info, 64, 7)
     fcntl.ioctl(chip, 0xc100b405, info)
     assert info[:4] == b'GP7\0', info[:32]
+
+    def lost():
+        with open(glob.glob('/sys/bus/usb/devices/*:1.0/dln2-gpio*/edges_lost')[0]) as file:
+            return int(file.read())
+
+    # The board only says that it lost some with the next edge that arrives
+    assert lost() == 0, lost()
+    out, into = gpio_line(chip, 12, OUTPUT), gpio_line(chip, 13, INPUT | RISING | FALLING)
+    for value in (1, 0, 1):
+        gpio_set(out, value)
+        time.sleep(0.5)
+    print('  edges_lost:', lost())
+    assert lost() >= 1
+    os.close(into)
+    os.close(out)
     opened.close()
 
 
@@ -399,9 +426,17 @@ def check_reconnect(found):
             file.write(value)
 
     second_bus('0')     # another check leaves it on
+    # The node of PWM too, with a signal
+    for path in glob.glob('/dev/pwmchip*'):
+        if os.path.basename(path) in ' '.join(glob.glob('/sys/bus/usb/devices/*:1.0/dln2-gpio*/pwm/pwmchip*')):
+            pwm = opened(os.path.basename(path))
+            fcntl.ioctl(pwm, PWM_REQUEST, 2)
+            pwm_waveform(pwm, PWM_SET, 2, 1000, 500)
+            assert pwm_said()[-1] == 'GP10 500 ns of 1000'
     chip = opened(found['gpio'])
     lines = [gpio_line(chip, 21, INPUT | RISING | FALLING), gpio_line(chip, 6, OUTPUT), gpio_line(chip, 20, INPUT)]
     assert len(os.read(lines[0], 48))
+    said = len(pwm_said())
     with open('/sys/devices/platform/vhci_hcd.0/detach', 'w') as file:
         file.write('0')
     for line in lines:
@@ -413,6 +448,7 @@ def check_reconnect(found):
     again = nodes()
     assert again.keys() == PATTERNS.keys(), again
     time.sleep(0.5)
+    assert said == 0 or pwm_said()[-1] == 'GP10 free', pwm_said()[-1]
     # Nobody uses those pins now
     second_bus('1')
     second_bus('0')
@@ -526,6 +562,98 @@ def check_onewire(found):
     assert write(master + 'w1_master_search', '-1') == 'ok' and wait(lambda: devices() == numbers)
 
 
+def pwm_said():
+    with open(LOG) as file:
+        return [line[4:].strip() for line in file if line.startswith('PWM')]
+
+
+# struct pwmchip_waveform
+PWM_REQUEST, PWM_FREE, PWM_ROUND, PWM_GET, PWM_SET, PWM_SET_EXACT = 0x7501, 0x7502, 0xc0207503, 0xc0207504, 0x40207505, 0x40207506
+
+
+def pwm_waveform(fd, command, channel, period=0, duty=0, offset=0):
+    try:
+        return struct.unpack('IIQQQ', fcntl.ioctl(fd, command, struct.pack('IIQQQ', channel, 0, period, duty, offset)))[2:]
+    except OSError as error:
+        return errno.errorcode[error.errno]
+
+
+def check_pwm_device(found):
+    """The node that Linux has since 6.17, which turns the signal off when it is closed."""
+    chip = os.path.basename(glob.glob('/sys/bus/usb/devices/*:1.0/dln2-gpio*/pwm/pwmchip*')[0])
+    if not os.path.exists('/dev/' + chip):
+        assert tuple(map(int, os.uname().release.split('.')[:2])) < (6, 17), 'there is no node'
+        print('  this Linux has no node')
+        return
+    fd = opened(chip)
+    before = len(pwm_said())
+    assert pwm_waveform(fd, PWM_SET, 0, 20000000, 1500000) == 'EINVAL', 'it was not requested'
+    for channel in (0, 1, 2):
+        fcntl.ioctl(fd, PWM_REQUEST, channel)
+    assert pwm_waveform(fd, PWM_GET, 0) == (0, 0, 0) and len(pwm_said()) == before
+    # The program can know the real one before and after
+    servo = (19999960, 1499780, 0)
+    assert pwm_waveform(fd, PWM_ROUND, 0, 20000000, 1500000) == servo and len(pwm_said()) == before
+    assert pwm_waveform(fd, PWM_SET_EXACT, 0, 20000000, 1500000) == 'EDOM' and len(pwm_said()) == before
+    pwm_waveform(fd, PWM_SET, 0, 20000000, 1500000)
+    assert pwm_said()[-1] == 'GP2 1499780 ns of 19999960' and pwm_waveform(fd, PWM_GET, 0) == servo
+    # The limits, and the counter that GP2 and GP3 share
+    for period in (1, 19, 167114251, 10 ** 12):
+        assert pwm_waveform(fd, PWM_SET, 2, period) == 'EINVAL', period
+    assert pwm_waveform(fd, PWM_SET, 1, 1000, 500) == 'EBUSY' and pwm_waveform(fd, PWM_GET, 1) == (0, 0, 0)
+    # Pulses at the end of the period, of the whole period, and none
+    for asked, real, said in (((1000, 300, 700), (1000, 300, 700), 'GP10 700 ns of 1000 inverted'),
+                              ((1000, 1000, 0), (1000, 1000, 0), 'GP10 1000 ns of 1000'),
+                              ((1000, 0, 0), (1000, 0, 0), 'GP10 0 ns of 1000'),
+                              ((167114250, 167114250, 0), (167114250, 167114250, 0), 'GP10 167114250 ns of 167114250')):
+        pwm_waveform(fd, PWM_SET, 2, *asked)
+        assert pwm_said()[-1] == said and pwm_waveform(fd, PWM_GET, 2) == real, (asked, pwm_said()[-1])
+    pwm_waveform(fd, PWM_SET, 2)
+    assert pwm_said()[-1] == 'GP10 stays low' and pwm_waveform(fd, PWM_GET, 2) == (0, 0, 0)
+    # After a pulse at the end, it stays high. Any other offset is ignored.
+    pwm_waveform(fd, PWM_SET, 2, 1000, 300, 700)
+    pwm_waveform(fd, PWM_SET, 2)
+    assert pwm_said()[-1] == 'GP10 stays high', pwm_said()[-1]
+    pwm_waveform(fd, PWM_SET, 2, 1000, 300, 200)
+    assert pwm_said()[-1] == 'GP10 300 ns of 1000' and pwm_waveform(fd, PWM_GET, 2) == (1000, 300, 0), pwm_said()[-1]
+    # A channel in use here can't be used in /sys
+    try:
+        with open(f'/sys/class/pwm/{chip}/export', 'w') as file:
+            file.write('0')
+        assert False, 'it was exported'
+    except OSError as error:
+        assert error.errno == errno.EBUSY, error
+    # Closing it turns off what is on
+    before = len(pwm_said())
+    opened.close()
+    assert sorted(pwm_said()[before:]) == ['GP10 free', 'GP2 free', 'GP3 free'], pwm_said()[before:]
+
+    # And so does the end of a program that couldn't
+    before = len(pwm_said())
+    program = subprocess.Popen([sys.executable, '-c', 'import sys, time; sys.path.insert(0, sys.argv[1]); import check_linux as c\n'
+                                'fd = c.opened(sys.argv[2]); c.fcntl.ioctl(fd, c.PWM_REQUEST, 0)\n'
+                                'c.pwm_waveform(fd, c.PWM_SET, 0, 20000000, 1500000); time.sleep(60)', HERE, chip])
+    end = time.monotonic() + 15
+    while len(pwm_said()) == before and time.monotonic() < end:
+        time.sleep(0.05)
+    program.kill()
+    program.wait()
+    assert pwm_said()[before:] == ['GP2 1499780 ns of 19999960', 'GP2 free'], pwm_said()[before:]
+
+    # The other chip of GPIO takes the pins, and can't change them
+    others = [os.path.basename(path) for path in glob.glob(PATTERNS['gpio'])]
+    others.remove(found['gpio'])
+    for name in others:
+        assert gpio_label(name).startswith('dln2-gpio'), gpio_label(name)
+        try:
+            os.close(gpio_line(opened(name), 0, OUTPUT))
+            assert False, 'it works'
+        except OSError as error:
+            print(f'  the other chip, {name}: {errno.errorcode[error.errno]}')
+    os.close(gpio_line(opened(found['gpio']), 2, INPUT))
+    opened.close()
+
+
 def check_pwm(found):
     root = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-gpio*/pwm/pwmchip*/')[0]
     print('  the chip is', root)
@@ -538,9 +666,10 @@ def check_pwm(found):
         except OSError as error:
             return errno.errorcode[error.errno]
 
+    before = len(pwm_said())
+
     def said():
-        with open(LOG) as file:
-            return [line[4:].strip() for line in file if line.startswith('PWM')]
+        return pwm_said()[before:]
 
     with open(root + 'npwm') as file:
         assert file.read() == '3\n'
@@ -550,6 +679,13 @@ def check_pwm(found):
     os.close(line)
     assert write('export', 0) == 'ok' and write('export', 1) == 'ok' and write('export', 2) == 'ok'
     assert lengths_that_fail(lambda pin: gpio_line(chip, pin, INPUT), (2, 3, 10)) == dict.fromkeys((2, 3, 10), 'EBUSY')
+    node = '/dev/' + os.path.basename(root.rstrip('/'))
+    if os.path.exists(node):
+        try:
+            fcntl.ioctl(opened(node[5:]), PWM_REQUEST, 0)
+            assert False, 'it is in use in /sys'
+        except OSError as error:
+            assert error.errno == errno.EBUSY, error
     # The first signal is of a servo
     assert write('pwm0/period', 20000000) == 'ok' and write('pwm0/duty_cycle', 1500000) == 'ok' and said() == []
     assert write('pwm0/enable', 1) == 'ok' and said() == ['GP2 1499780 ns of 19999960'], said()
@@ -562,10 +698,14 @@ def check_pwm(found):
     assert write('pwm2/duty_cycle', 1000) == 'ok' and write('pwm2/enable', 1) == 'ok'
     assert said()[-1] == 'GP10 1000 ns of 1000 inverted'
     assert write('pwm2/enable', 0) == 'ok' and said()[-1] == 'GP10 stays high'
+    # Also when it was always high, or what is connected would be turned on
+    assert write('pwm2/duty_cycle', 0) == 'ok' and write('pwm2/enable', 1) == 'ok'
+    assert write('pwm2/enable', 0) == 'ok' and said()[-1] == 'GP10 stays high', said()[-2:]
     assert write('pwm2/period', 19) == 'EINVAL' or write('pwm2/enable', 1) == 'EINVAL'
     assert write('pwm0/enable', 0) == 'ok' and said()[-1] == 'GP2 stays low'
     assert write('unexport', 0) == 'ok' and said()[-1] == 'GP2 free'
     os.close(gpio_line(chip, 2, INPUT))
+    assert write('unexport', 2) == 'ok'
     # GP3 has a signal when the board is disconnected
 
 
@@ -809,7 +949,7 @@ def check_uart_errors(found):
 
 CHECKS = {
     'i2c': ('i2c', check_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
-    'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'pwm': ('gpio', check_pwm),
+    'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'pwm-device': ('gpio', check_pwm_device), 'pwm': ('gpio', check_pwm),
     'adc': ('adc', check_adc),
     'adc-recording': ('adc', check_adc_recording),
     'uart': ('uart0', check_uart), 'uart-errors': ('uart1', check_uart_errors),
@@ -820,7 +960,7 @@ CHECKS = {
 }
 
 
-ONLY_MODULE = ('second-i2c', 'onewire', 'pwm', 'adc-recording', 'reconnect')
+ONLY_MODULE = ('second-i2c', 'onewire', 'pwm', 'pwm-device', 'adc-recording', 'reconnect')
 
 
 def main(chosen):

@@ -11,7 +11,8 @@ Everything except the triggers needs the kernel module. What uses pins that were
 - **1-Wire:** in GP11, for thermometers such as the DS18B20. Linux doesn't look for devices by itself.
 - **SPI:** up to three more chips, with their chip selects in GP20, GP21 and GP22.
 - **I2C:** a second bus, in GP6 and GP7, with its own clock.
-- **PWM:** in GP2, GP3 and GP10, from 6 Hz to 50 MHz.
+- **PWM:** in GP2, GP3 and GP10, from 6 Hz to 50 MHz. With Linux 6.17 or newer it also has the node `/dev/pwmchip*`, where the signal stops when the program ends.
+- **GPIO:** the file `edges_lost` counts how many times some edges were lost.
 - **ADC:** it can record without stopping, up to 50,000 samples per second between all the channels, with exact times.
 - **Logic analyzer:** triggers, with the samples from before them, up to 20 MHz with 8 channels and 10 MHz with 16.
 

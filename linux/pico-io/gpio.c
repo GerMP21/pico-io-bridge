@@ -15,6 +15,7 @@
 #include <linux/pinctrl/pinconf-generic.h>
 #include <linux/platform_device.h>
 #include <linux/spinlock.h>
+#include <linux/sysfs.h>
 #include <linux/workqueue.h>
 #include <linux/mfd/dln2.h>
 #include "pico-io.h"
@@ -64,6 +65,8 @@ struct pico_gpio {
 	/* The event that is being given, and who gives it */
 	struct task_struct *giver;
 	struct pico_gpio_event given;
+	/* How many times there was no room for some edges, in the board or here */
+	atomic_t lost;
 };
 
 static const char *const pico_gpio_names[PICO_GPIO_LINES] = {
@@ -334,8 +337,10 @@ static void pico_gpio_event(struct platform_device *pdev, u16 echo, const void *
 	spin_lock_irqsave(&pico->queue_lock, flags);
 	lost = !kfifo_put(&pico->queue, event);
 	spin_unlock_irqrestore(&pico->queue_lock, flags);
-	if (lost || message->lost)
+	if (lost || message->lost) {
+		atomic_inc(&pico->lost);
 		dev_warn_ratelimited(&pdev->dev, "the lines change too fast, and some edges were lost\n");
+	}
 	schedule_work(&pico->work);
 }
 
@@ -409,6 +414,29 @@ static int pico_gpio_probe(struct platform_device *pdev)
 	pico->onewire = pico_onewire_create(pdev);
 	return PTR_ERR_OR_ZERO(pico->onewire);
 }
+
+static ssize_t edges_lost_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct pico_gpio *pico = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%u\n", (unsigned int)atomic_read(&pico->lost));
+}
+static DEVICE_ATTR_RO(edges_lost);
+
+static struct attribute *pico_gpio_attrs[] = {
+	&dev_attr_edges_lost.attr,
+	NULL
+};
+
+static const struct attribute_group pico_gpio_group = {
+	.attrs = pico_gpio_attrs,
+};
+
+static const struct attribute_group *pico_gpio_groups[] = {
+	&pico_gpio_group,
+	&pico_onewire_group,
+	NULL
+};
 
 struct platform_driver pico_gpio_driver = {
 	.probe = pico_gpio_probe,

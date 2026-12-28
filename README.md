@@ -86,7 +86,7 @@ The USB identifier is ```1d50:6170```. The numbers of ```i2c-0```, ```ttyACM0```
 |---|---|---|
 | I2C | ```*:1.0/dln2-i2c*/i2c-*``` | |
 | SPI | ```*:1.0/dln2-spi*/spi_master/spi*/spi*/spidev/spidev*``` | |
-| GPIO | ```*:1.0/dln2-gpio*/gpiochip*``` | |
+| GPIO | ```*:1.0/dln2-gpio*/gpiochip*``` | If there are two, the one that ```gpiodetect``` calls ```pico-gpio``` |
 | ADC | ```*:1.0/dln2-adc*/iio:device*``` | |
 | 1-Wire | The name of the bus is in the file ```*:1.0/dln2-gpio*/onewire_master``` | |
 | PWM | ```*:1.0/dln2-gpio*/pwm/pwmchip*``` | |
@@ -129,7 +129,7 @@ The USB identifier is ```1d50:6170```. The numbers of ```i2c-0```, ```ttyACM0```
 **Don't connect anything that could be dangerous if it stays on.** If the USB port keeps its power, the board does too:
 
 - **A GPIO output stays as it was** while the computer sleeps, and can stay so after it shuts down.
-- **PWM goes on after a shutdown.** When the computer sleeps, Linux turns it off, and **turns it on again when it wakes up**.
+- **PWM goes on after a shutdown.** When the computer sleeps, Linux turns it off, and **turns it on again when it wakes up**. A program that uses ```/dev/pwmchip*``` leaves it on.
 - Everything goes off when the USB is reset, such as when the computer starts again, or when the board is unplugged.
 
 The board doesn't turn them off by itself because Linux would wake up believing that they are still on. To be sure, unplug the board. The details are in [INTEGRATION.md](INTEGRATION.md#when-the-computer-sleeps-or-shuts-down).
@@ -266,6 +266,7 @@ $ echo 1 | sudo tee pwm0/enable
 - The pin doesn't change until ```enable```. With ```export``` it only stops being GPIO.
 - ```enable``` with 0 leaves it low, or high if it is inverted. ```echo 0 | sudo tee unexport``` leaves it as an input with a pull-down.
 - **The signal goes on when the program ends**, until it is turned off or the board is disconnected.
+- **Since Linux 6.17 there is also ```/dev/pwmchip*```**, for programs that use its ```ioctl```. There the signal **stops when the program closes it or ends**, also if it fails.
 - The RS-485 firmware uses GP2 and GP10, so it only has GP3.
 
 ## Serial ports
@@ -561,7 +562,7 @@ $ sudo cp linux/60-pico-usb-io-board.rules /etc/udev/rules.d/
 $ sudo udevadm control --reload
 ```
 
-**4. Connect the board again and check it.** There must be one ```spidev```, five ```ttyACM```, one ```gpiochip``` and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
+**4. Connect the board again and check it.** There must be one ```spidev```, five ```ttyACM```, one ```gpiochip```, or two since Linux 6.17, and two files called ```name```, of I2C and the ADC, besides the ones that the computer already had:
 ```
 $ ls /dev/spidev* /dev/ttyACM* /dev/gpiochip*
 $ grep -lE 'dln2|pico' /sys/bus/i2c/devices/i2c-*/name /sys/bus/iio/devices/*/name
@@ -585,7 +586,7 @@ ACTION=="bind", SUBSYSTEM=="platform", DRIVER=="dln2-spi", ATTR{extra_chip_selec
 
 Every bus can be used at the same time, but don't use GP16, GP18 or GP19 as GPIO, because SPI stops working. The nodes belong to root unless another rule gives them to a group.
 
-Interpres doesn't recognize the board yet. [INTEGRATION.md](INTEGRATION.md) says what it needs, and has every node, limit and error for any program that uses the board.
+Interpres doesn't recognize the board yet. [INTEGRATION.md](INTEGRATION.md) has every node, limit and error for any program that uses the board.
 
 **To remove it:**
 ```
