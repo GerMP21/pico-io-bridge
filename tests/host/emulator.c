@@ -11,6 +11,8 @@
  *   GPIO   GP3 joined to GP2
  *          GP7 is the output of a generator. When GP6 rises it sends 100 pulses at once, and when GP6 falls
  *          one that is so short that both of its edges arrive in the same interrupt.
+ *          GP21 changes every 2 ms
+ *          The board also announces a change in GP22 every 100 ms, which nobody asked for. Linux must ignore it.
  *   1-Wire two thermometers DS18B20, with 21.5 °C and -10.125 °C
  *   PWM    it says what it is in the error output
  *   UART   RX joined to TX, in the four ports. At some speeds everything arrives wrong: 300 baud with framing
@@ -431,6 +433,25 @@ bool capture_start_triggered(uint8_t base, uint8_t sample_bytes, uint32_t divide
 }
 
 /********************************************************************************************/
+// What changes by itself
+static void change_inputs(void)
+{
+    static uint32_t last_21, last_22;
+    static bool level_21, level_22;
+    uint32_t now = time_us_32();
+
+    if (now - last_21 >= 2000) {
+        last_21 = now;
+        level_21 = !level_21;
+        interrupt(21, level_21 ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL);
+    }
+    if (now - last_22 >= 100000) {
+        last_22 = now;
+        level_22 = !level_22;
+        gpio_callback(22, level_22 ? GPIO_IRQ_EDGE_RISE : GPIO_IRQ_EDGE_FALL);
+    }
+}
+
 int main(void)
 {
     // The same as main.c
@@ -441,6 +462,7 @@ int main(void)
 
     for (;;) {
         usbip_wait();
+        change_inputs();
         for (int i = 0; i < 64; i++) {
             usbip_move();
             tud_task();

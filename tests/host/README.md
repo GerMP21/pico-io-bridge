@@ -24,7 +24,7 @@ $ make -C tests/host emulator
 # tests/host/check_logic.py
 ```
 
-With names, `check_linux.py` only does those checks: `i2c`, `second-i2c`, `spi`, `chip-selects`, `gpio`, `onewire`, `pwm`, `adc`, `adc-recording`, `uart` and `uart-errors`. `check_logic.py` has two parts, `captures` and `triggers`.
+With names, `check_linux.py` only does those checks: `i2c`, `second-i2c`, `spi`, `chip-selects`, `gpio`, `onewire`, `pwm`, `adc`, `adc-recording`, `uart`, `uart-errors` and `reconnect`. `check_logic.py` has two parts, `captures` and `triggers`.
 
 It passed with Linux 7.0 of Ubuntu.
 
@@ -37,7 +37,7 @@ $ ./build.sh
 $ tests/sim/run.sh
 ```
 
-Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the commands of `linux/pico-io`, GPIO interrupts, 1-Wire against thermometers with the fastest and the slowest times that they can have, the chip selects of SPI, PWM, the recordings of the ADC, the logic analyzer with its PIO, DMA and triggers, and the serial ports made with the PIO, against a UART with its own clock. It needs Node.js.
+Runs the compiled firmware in [rp2040js](https://github.com/wokwi/rp2040js), with its USB: the commands of `linux/pico-io`, GPIO interrupts, USB resets, 1-Wire against thermometers with the fastest and the slowest times that they can have, the chip selects of SPI, PWM, the recordings of the ADC, the logic analyzer with its PIO, DMA and triggers, and the serial ports made with the PIO, against a UART with its own clock. It needs Node.js.
 
 ## What none of them proves
 

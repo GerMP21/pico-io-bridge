@@ -3,6 +3,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <signal.h>
 #include <stdlib.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -44,18 +45,20 @@ struct endpoint {
 };
 
 static int host;            // socket
+static bool gone;           // the computer has disconnected the board
 static struct endpoint eps[16][2];
 static bool setup_sent;     // the first request of endpoint 0 is being handled
 
 static void transfer(bool out, void *buf, size_t len)
 {
-    for (uint8_t *p = buf; len;) {
+    for (uint8_t *p = buf; len && !gone;) {
         ssize_t n = out ? write(host, p, len) : read(host, p, len);
         if (n <= 0) {
             if (n < 0 && errno == EINTR)
                 continue;
             fprintf(stderr, "disconnected\n");
-            exit(0);
+            gone = true;
+            return;
         }
         p += n;
         len -= n;
@@ -78,6 +81,8 @@ static void receive(void)
 {
     struct packet p;
     transfer(false, &p, sizeof(p));
+    if (gone)
+        return;
     uint32_t seqnum = ntohl(p.seqnum);
 
     if (ntohl(p.command) == CMD_UNLINK) {
@@ -223,22 +228,47 @@ void usbip_connect(void)
     if (socketpair(AF_UNIX, SOCK_STREAM, 0, sockets))
         die("socketpair");
     host = sockets[0];
-    tusb_init();
+    // The first time
+    if (!tusb_inited()) {
+        signal(SIGPIPE, SIG_IGN);
+        tusb_init();
+    }
     dcd_event_bus_reset(0, TUSB_SPEED_FULL, true);
 
     const char *path = "/sys/devices/platform/vhci_hcd.0/attach";
     int attach = open(path, O_WRONLY);
     if (attach < 0)
         die(path);
-    // Port, socket, device and speed, which is USB_SPEED_FULL
-    if (dprintf(attach, "0 %d 1 2", sockets[1]) < 0)
-        die("attach");
+    // Port, socket, device and speed, which is USB_SPEED_FULL. The port can still be busy with the last connection.
+    for (int i = 0; dprintf(attach, "0 %d 1 2", sockets[1]) < 0; i++) {
+        if (i == 50)
+            die("attach");
+        usleep(100000);
+    }
     close(attach);
     close(sockets[1]);
 }
 
+// The board keeps its power, and everything that it was doing
+static void connect_again(void)
+{
+    close(host);
+    for (int i = 0; i < 32; i++) {
+        for (struct urb *urb = eps[i / 2][i % 2].urbs, *next; urb; urb = next) {
+            next = urb->next;
+            free(urb);
+        }
+    }
+    memset(eps, 0, sizeof(eps));
+    setup_sent = gone = false;
+    sleep(1);
+    usbip_connect();
+}
+
 void usbip_wait(void)
 {
+    if (gone)
+        connect_again();
     struct pollfd wait = { .fd = host, .events = POLLIN };
     if (poll(&wait, 1, 1) > 0)
         receive();

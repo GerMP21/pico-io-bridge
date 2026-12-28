@@ -297,11 +297,17 @@ static const struct irq_chip pico_gpio_irq_chip = {
 static void pico_gpio_work(struct work_struct *work)
 {
 	struct pico_gpio *pico = container_of(work, struct pico_gpio, work);
+	unsigned int irq;
 
 	WRITE_ONCE(pico->giver, current);
-	while (kfifo_get(&pico->queue, &pico->given))
-		if (pico->given.generation == READ_ONCE(pico->generation[pico->given.line]))
-			handle_nested_irq(irq_find_mapping(pico->chip.irq.domain, pico->given.line));
+	while (kfifo_get(&pico->queue, &pico->given)) {
+		if (pico->given.generation != READ_ONCE(pico->generation[pico->given.line]))
+			continue;
+		/* The board can announce a line that nobody has asked for. Zero would be an interrupt of the computer. */
+		irq = irq_find_mapping(pico->chip.irq.domain, pico->given.line);
+		if (irq)
+			handle_nested_irq(irq);
+	}
 	WRITE_ONCE(pico->giver, NULL);
 }
 

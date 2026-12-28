@@ -131,4 +131,39 @@ for (const each of [20, 21]) pico.mcu.gpio[each].setInputValue(each === 21);
 const all = command(GET_ALL);
 check('reads all of them', all.result === 0 && ((Buffer.from(all.data).readUInt32LE() >> 20) & 3) === 2, all.data);
 
+// The computer restarts without a word, and the board keeps its power
+watch = null;
+for (const each of [20, 21, 22]) line(DISABLE, each);
+line(ENABLE, 20);
+line(EVENTS, 20, BOTH, 0, 0);
+line(ENABLE, 6);
+line(DIRECTION, 6, 1);
+command(SET_ALL, ...le32(1 << 6), ...le32(1 << 6));
+check('there are events, and an output', edges(20, times(10, 20)).length === 10 && pico.mcu.gpio[6].outputEnable && pico.mcu.gpio[6].outputValue);
+check('connects again', pico.reconnect());
+coming = [];
+check('  and there are no events', edges(20, times(10, 20)).length === 0);
+check('  and the output is off', !pico.mcu.gpio[6].outputEnable);
+check('  and other functions can take the pins', pico.dln2(3, 0x301, [1]).result === 0 && pico.dln2(4, 0x240, [1, 1]).result === 0);
+pico.dln2(3, 0x302, [1]);
+pico.dln2(4, 0x240, [1, 0]);
+pico.mcu.gpio[21].setInputValue(false);
+check('  and GPIO works', line(ENABLE, 21) === 0 && line(EVENTS, 21, BOTH, 0, 0) === 0 && same(levels(edges(21, times(10, 20))), alternate(10)));
+
+// The board always has something to send when the reset comes, and while there are no endpoints
+let changes_at = 0, level = 0, connected = 0;
+pico.onCycle = () => {
+  if (pico.cycle < changes_at) return;
+  changes_at = pico.cycle + period * US;
+  pico.mcu.gpio[20].setInputValue(Boolean(level ^= 1));
+};
+let period = 20;
+for (; period < 100; period += 7) {
+  if (line(ENABLE, 20) !== 0 || line(EVENTS, 20, BOTH, 0, 0) !== 0) break;
+  pico.run(1 + period / 100);
+  if (!pico.from[9].length || !pico.reconnect()) break;
+  connected++;
+}
+check('connects again with events all the time', connected === 12, connected);
+
 finish();

@@ -17,6 +17,12 @@ pico.onCycle = () => { const now = states(); if (now !== last) changes.push(last
 
 check('connects', pico.run(3000, () => pico.connected));
 pico.run(5);
+// While it is off nothing is sent, as in the real one, and the board must not wait for it
+const { doTX } = spi;
+spi.doTX = function () { if (this.control1 & 2) doTX.call(this); };
+command(0x38, 0, 1);
+check('refuses a transfer while it is off', command(0x1c, 0, 1, 0, 0, 5).result > 0 && command(0x44, 0).result === 0);
+command(0x39, 0, 1);
 // What spi-dln2 does
 command(0x12, 0, 1);
 check('four chip selects', command(0x44, 0).data[0] === 4);

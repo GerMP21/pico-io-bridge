@@ -62,13 +62,26 @@ struct dln2_adc_get_all_vals {
 } TU_ATTR_PACKED;
 
 static repeating_timer_t dln2_adc_event_timer;
+static volatile bool dln2_adc_event_due;    // the timer asks for one, and dln2_adc_task() sends it
 
 static uint16_t dln2_adc_read(uint input)
 {
+    // While it is off a reading never ends
+    adc_init();
     adc_select_input(input);
     // The Linux driver has a fixed 10-bit resolution
     // It is possible to return the full value, but userspace might choke on the out of bounds value
     return adc_read() >> 2;
+}
+
+static void dln2_adc_disable(void)
+{
+    cancel_repeating_timer(&dln2_adc_event_timer);
+    dln2_adc_event_due = false;
+    for (uint pin = 26; pin <= 28; pin++) {
+        if (dln2_pin_is_requested(pin, DLN2_MODULE_ADC))
+            dln2_pin_free(pin, DLN2_MODULE_ADC);
+    }
 }
 
 static bool dln2_adc_channel_enable(struct dln2_slot *slot, bool enable)
@@ -108,11 +121,8 @@ static bool dln2_adc_enable(struct dln2_slot *slot, bool enable)
     DLN2_VERIFY_COMMAND_SIZE(slot, sizeof(*port));
     LOG1("%s: port=%u\n", enable ? "DLN2_ADC_ENABLE" : "DLN2_ADC_DISABLE", *port);
 
-    if (!enable) {
-        cancel_repeating_timer(&dln2_adc_event_timer);
-        for (uint pin = 26; pin <= 28; pin++)
-            dln2_pin_free(pin, DLN2_MODULE_ADC);
-    }
+    if (!enable)
+        dln2_adc_disable();
 
     put_unaligned_le16(conflict, dln2_slot_response_data(slot));
     return dln2_response(slot, sizeof(conflict));
@@ -157,7 +167,7 @@ static bool dln2_adc_channel_get_all_val(struct dln2_slot *slot)
     return dln2_response(slot, len);
 }
 
-static void dln2_adc_event(void)
+static void dln2_adc_send_event(void)
 {
     // the Linux driver ignores these values entirely...
     struct {
@@ -168,13 +178,11 @@ static void dln2_adc_event(void)
         uint8_t type;
     } TU_ATTR_PACKED *event;
 
-    LOG1("%s:\n", __func__);
-
+    // Without a free slot it waits for the next time
     struct dln2_slot *slot = dln2_get_slot();
-    if (!slot) {
-        LOG1("Run out of slots!\n");
+    if (!slot)
         return;
-    }
+    dln2_adc_event_due = false;
 
     struct dln2_header *hdr = dln2_slot_header(slot);
     hdr->size = sizeof(*hdr) + sizeof(*event);
@@ -193,9 +201,9 @@ static void dln2_adc_event(void)
     dln2_queue_slot_in(slot);
 }
 
+// In an interrupt, so it can't touch the slots
 static bool dln2_adc_event_timer_callback(repeating_timer_t *rt) {
-    LOG1("%s\n", __func__);
-    dln2_adc_event();
+    dln2_adc_event_due = true;
     return true; // keep repeating
 }
 
@@ -222,23 +230,21 @@ static bool dln2_adc_channel_set_cfg(struct dln2_slot *slot)
     if (cfg->type == DLN2_ADC_EVENT_ALWAYS && !cfg->period)
         return dln2_response_error(slot, DLN2_RES_INVALID_EVENT_PERIOD);
 
-    if (!dln2_response(slot, 0))
-        return false;
+    // Without this the last timer would go on forever
+    cancel_repeating_timer(&dln2_adc_event_timer);
+    // a single event
+    dln2_adc_event_due = cfg->type == DLN2_ADC_EVENT_NONE && !cfg->period;
 
-    if (cfg->type == DLN2_ADC_EVENT_NONE && !cfg->period) {
-        cancel_repeating_timer(&dln2_adc_event_timer);
-        // send a single event
-        dln2_adc_event();
-    } else if (cfg->type == DLN2_ADC_EVENT_ALWAYS) {
+    if (cfg->type == DLN2_ADC_EVENT_ALWAYS) {
         // negative timeout means exact delay (rather than delay between callbacks)
         if (!add_repeating_timer_us(-1000 * cfg->period, dln2_adc_event_timer_callback, NULL, &dln2_adc_event_timer)) {
             LOG1("ADC: Failed to add timer\n");
             // what must happen for this to fail?
-            return false;
+            return dln2_response_error(slot, DLN2_RES_FAIL);
         }
     }
 
-    return true;
+    return dln2_response(slot, 0);
 }
 
 // With 12 bits, as the average of several samples
@@ -304,13 +310,19 @@ static void dln2_adc_free_inputs(uint8_t inputs)
         adc_set_temp_sensor_enabled(false);
 }
 
-void dln2_adc_disconnect(void)
+static void dln2_adc_stop_recording(void)
 {
     if (!dln2_adc_inputs)
         return;
     adc_stream_stop();
     dln2_adc_free_inputs(dln2_adc_inputs);
     dln2_adc_inputs = 0;
+}
+
+void dln2_adc_disconnect(void)
+{
+    dln2_adc_stop_recording();
+    dln2_adc_disable();
 }
 
 static bool dln2_adc_pico_start(struct dln2_slot *slot)
@@ -352,6 +364,8 @@ static bool dln2_adc_pico_start(struct dln2_slot *slot)
 
 void dln2_adc_task(void)
 {
+    if (dln2_adc_event_due)
+        dln2_adc_send_event();
     if (!dln2_adc_inputs)
         return;
 
@@ -393,7 +407,7 @@ bool dln2_handle_adc(struct dln2_slot *slot)
 
     if (hdr->id == DLN2_ADC_PICO_STOP) {
         DLN2_VERIFY_COMMAND_SIZE(slot, 1);
-        dln2_adc_disconnect();
+        dln2_adc_stop_recording();
         return dln2_response(slot, 0);
     }
     // Any other reading would mix with the ones of the recording

@@ -263,9 +263,13 @@ static void dln2_spi_release_cs(void)
         gpio_put(dln2_spi_cs_pins[dln2_spi_cs], 1);
 }
 
-static bool dln2_spi_can_transfer(void)
+// Zero, or the error
+static uint16_t dln2_spi_can_transfer(void)
 {
-    return dln2_spi_cs_enabled & 1 << dln2_spi_cs;
+    // While the peripheral is off a transfer never ends
+    if (!dln2_pin_is_requested(PICO_DEFAULT_SPI_SCK_PIN, DLN2_MODULE_SPI))
+        return DLN2_RES_PIN_NOT_CONNECTED_TO_MODULE;
+    return dln2_spi_cs_enabled & 1 << dln2_spi_cs ? 0 : DLN2_RES_SPI_MASTER_INVALID_SS_VALUE;
 }
 
 static bool dln2_spi_read_write(struct dln2_slot *slot)
@@ -291,8 +295,9 @@ static bool dln2_spi_read_write(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
     if (cmd->size > DLN2_SPI_MAX_XFER_SIZE)
         return dln2_response_error(slot, DLN2_RES_BAD_PARAMETER);
-    if (!dln2_spi_can_transfer())
-        return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
+    uint16_t res = dln2_spi_can_transfer();
+    if (res)
+        return dln2_response_error(slot, res);
     if (cmd->size != (len - 4))
         return dln2_response_error(slot, DLN2_RES_INVALID_BUFFER_SIZE);
 
@@ -332,8 +337,9 @@ static bool dln2_spi_read(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
     if (len > DLN2_SPI_MAX_XFER_SIZE)
         return dln2_response_error(slot, DLN2_RES_BAD_PARAMETER);
-    if (!dln2_spi_can_transfer())
-        return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
+    uint16_t res = dln2_spi_can_transfer();
+    if (res)
+        return dln2_response_error(slot, res);
 
     put_unaligned_le16(len, size);
 
@@ -367,8 +373,9 @@ static bool dln2_spi_write(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
     if (cmd->size > DLN2_SPI_MAX_XFER_SIZE)
         return dln2_response_error(slot, DLN2_RES_BAD_PARAMETER);
-    if (!dln2_spi_can_transfer())
-        return dln2_response_error(slot, DLN2_RES_SPI_MASTER_INVALID_SS_VALUE);
+    uint16_t res = dln2_spi_can_transfer();
+    if (res)
+        return dln2_response_error(slot, res);
     if (cmd->size != (len - 4))
         return dln2_response_error(slot, DLN2_RES_INVALID_BUFFER_SIZE);
 
@@ -432,6 +439,23 @@ static uint16_t dln2_spi_enable_cs(uint8_t cs, bool enable)
     }
     dln2_spi_cs_enabled = (dln2_spi_cs_enabled & ~(1 << cs)) | enable << cs;
     return 0;
+}
+
+void dln2_spi_disconnect(void)
+{
+    static const uint8_t pins[] = { PICO_DEFAULT_SPI_SCK_PIN, PICO_DEFAULT_SPI_TX_PIN, PICO_DEFAULT_SPI_RX_PIN };
+
+    for (uint8_t cs = 0; cs < DLN2_SPI_CS_COUNT; cs++) {
+        if (dln2_spi_cs_enabled & 1 << cs)
+            dln2_spi_enable_cs(cs, false);
+    }
+    dln2_spi_cs = 0;
+    for (uint i = 0; i < sizeof(pins); i++) {
+        if (!dln2_pin_is_requested(pins[i], DLN2_MODULE_SPI))
+            continue;
+        dln2_pin_free(pins[i], DLN2_MODULE_SPI);
+        gpio_set_function(pins[i], GPIO_FUNC_NULL);
+    }
 }
 
 static bool dln2_spi_pico_enable_ss(struct dln2_slot *slot)

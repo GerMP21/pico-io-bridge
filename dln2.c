@@ -62,11 +62,6 @@ static struct dln2_slot *dln2_slot_dequeue(struct dln2_slot_queue *queue)
 
 static void dln2_slots_init(void)
 {
-    dln2_slots_free.head = NULL;
-    dln2_response_queue.head = NULL;
-    dln2_slot_out = NULL;
-    dln2_slot_in = NULL;
-
     for (uint i = 0; i < DLN2_MAX_SLOTS; i++) {
         struct dln2_slot *slot = &dln2_slots[i];
         slot->index = i;
@@ -142,16 +137,30 @@ static void dln2_queue_slot_out(void)
     dln2_slot_out = slot;
 }
 
+// The computer has reset the USB. The endpoints don't exist until dln2_init(), and sending something hangs
+// the board, so there are no free slots.
+void dln2_disconnect(void)
+{
+    dln2_gpio_disconnect();
+    dln2_onewire_disconnect();
+    dln2_i2c_disconnect();
+    dln2_spi_disconnect();
+    dln2_pwm_disconnect();
+    dln2_adc_disconnect();
+
+    dln2_slots_free.head = NULL;
+    dln2_response_queue.head = NULL;
+    dln2_slot_out = NULL;
+    dln2_slot_in = NULL;
+}
+
 bool dln2_init(uint8_t rhport, uint8_t ep_out, uint8_t ep_in)
 {
     dln2_rhport = rhport;
     dln2_ep_out = ep_out;
     dln2_ep_in = ep_in;
 
-    dln2_onewire_disconnect();
-    dln2_i2c_disconnect();
-    dln2_pwm_disconnect();
-    dln2_adc_disconnect();
+    dln2_disconnect();
     dln2_slots_init();
     dln2_queue_slot_out();
 
@@ -301,7 +310,7 @@ bool dln2_xfer_out(size_t len)
                 dln2_handle(slot);
         } else if (len > CFG_DLN2_BULK_ENPOINT_SIZE) {
             dln2_response_error(slot, DLN2_RES_FAIL); // shouldn't be possible...
-        } else if (hdr->size > DLN2_BUF_SIZE) {
+        } else if (hdr->size < CFG_DLN2_BULK_ENPOINT_SIZE || hdr->size > DLN2_BUF_SIZE) {
             dln2_response_error(slot, DLN2_RES_INVALID_MESSAGE_SIZE);
         } else if (hdr->size == CFG_DLN2_BULK_ENPOINT_SIZE) {
             dln2_handle(slot);

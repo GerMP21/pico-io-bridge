@@ -392,6 +392,36 @@ def check_gpio_module(found):
     opened.close()
 
 
+def check_reconnect(found):
+    """The computer restarts, so Linux tells nothing to the board, which keeps its power."""
+    def second_bus(value):
+        with open(glob.glob('/sys/bus/usb/devices/*:1.0/dln2-i2c*/second_bus')[0], 'w') as file:
+            file.write(value)
+
+    second_bus('0')     # another check leaves it on
+    chip = opened(found['gpio'])
+    lines = [gpio_line(chip, 21, INPUT | RISING | FALLING), gpio_line(chip, 6, OUTPUT), gpio_line(chip, 20, INPUT)]
+    assert len(os.read(lines[0], 48))
+    with open('/sys/devices/platform/vhci_hcd.0/detach', 'w') as file:
+        file.write('0')
+    for line in lines:
+        os.close(line)
+    opened.close()
+    end = time.monotonic() + 10
+    while nodes(0) and time.monotonic() < end:
+        time.sleep(0.05)
+    again = nodes()
+    assert again.keys() == PATTERNS.keys(), again
+    time.sleep(0.5)
+    # Nobody uses those pins now
+    second_bus('1')
+    second_bus('0')
+    chip = opened(again['gpio'])
+    line = gpio_line(chip, 21, INPUT | RISING | FALLING)
+    assert len(os.read(line, 48))
+    os.close(line)
+
+
 def check_chip_selects(found):
     """The ones that are GPIO until they are asked for. Each chip of the emulator answers in its own way."""
     path = glob.glob('/sys/bus/usb/devices/*:1.0/dln2-spi*/extra_chip_selects')[0]
@@ -778,15 +808,19 @@ def check_uart_errors(found):
 
 
 CHECKS = {
-    'i2c': ('i2c', check_i2c), 'second-i2c': ('i2c', check_second_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
+    'i2c': ('i2c', check_i2c), 'spi': ('spi', check_spi), 'chip-selects': ('spi', check_chip_selects),
     'gpio': ('gpio', check_gpio), 'onewire': ('gpio', check_onewire), 'pwm': ('gpio', check_pwm),
     'adc': ('adc', check_adc),
     'adc-recording': ('adc', check_adc_recording),
     'uart': ('uart0', check_uart), 'uart-errors': ('uart1', check_uart_errors),
+    # It leaves the bus on, in pins of the GPIO check
+    'second-i2c': ('i2c', check_second_i2c),
+    # The last one, because the nodes change
+    'reconnect': ('gpio', check_reconnect),
 }
 
 
-ONLY_MODULE = ('second-i2c', 'onewire', 'pwm', 'adc-recording')
+ONLY_MODULE = ('second-i2c', 'onewire', 'pwm', 'adc-recording', 'reconnect')
 
 
 def main(chosen):

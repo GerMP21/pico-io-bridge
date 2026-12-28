@@ -122,6 +122,7 @@ Always:
 
 ### GPIO
 
+- **An output goes off when the USB is reset**, such as when the computer restarts, even if the board keeps its power. A program has to ask for its lines again.
 - There are 29 lines. GP23 and GP24 are used by the Pico, and GP25 is its LED, which can only be an output.
 - GP4, GP5 and GP17 belong to I2C and SPI while the driver is loaded.
 - **GP16, GP18 and GP19 are free while SPI is idle**, because the driver turns it off after a moment. A program that takes them as GPIO makes SPI fail. Don't offer them as GPIO if SPI is offered.
