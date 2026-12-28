@@ -115,10 +115,27 @@ Always:
 ### PWM
 
 - **It drives the circuit, and can move something.** Treat `enable` as a write that needs permission, and the pins as outputs of 3.3 V.
-- **It goes on after the program that started it ends**, until `enable` is 0, `unexport`, or the disconnection. A program that is responsible for it must turn it off itself.
+- **It goes on after the program that started it ends**, until `enable` is 0, `unexport`, or a USB reset. A program that is responsible for it must turn it off itself.
+- See also [when the computer sleeps or shuts down](#when-the-computer-sleeps-or-shuts-down).
 - The period goes from 20 ns to 167,114,250 ns. Outside it gives `EINVAL`. The period and the pulse are rounded down to what the board can do: 20 ms are 19.99996 ms.
 - Channels 0 and 1 share the period. A different one while the other is on gives `EBUSY`.
 - In the RS-485 firmware, channels 0 and 2 give `EBUSY`.
+
+### When the computer sleeps or shuts down
+
+The board doesn't turn off its outputs by itself. If it did it while the computer sleeps, Linux would wake up believing that they are still on. If the USB port keeps its power:
+
+| | GPIO output | PWM |
+|---|---|---|
+| The computer sleeps | **Stays as it was** | Linux turns off the exported channels, and turns them on again when it wakes up |
+| The computer shuts down | **Stays as it was**, if the program didn't release the line | **Goes on** |
+| The USB is reset, such as when the computer starts again | Goes off | Goes off |
+| The board loses its power | Goes off | Goes off |
+
+- **Turn off the outputs before the computer sleeps or shuts down**, if they can do any harm.
+- **PWM can start to move something when the computer wakes up**, without any program asking for it.
+- After a USB reset, also if it happens when the computer wakes up, a program has to ask for its lines and channels again.
+- This comes from the code of the firmware and of Linux 6.8 and 7.0. It hasn't been tried with a real computer that sleeps.
 
 ### GPIO
 
