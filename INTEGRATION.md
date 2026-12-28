@@ -70,7 +70,7 @@ These are written by root, and go back to off each time that the board is connec
 | I2C longest write, and longest read | 256 bytes each. More gives `EOPNOTSUPP` | Seen |
 | I2C no answer | `EREMOTEIO`. With the module, `ENXIO` | Seen |
 | SPI modes | 0, 1, 2 and 3, with CS active low | Seen |
-| SPI clock | 1537 Hz to 50 MHz. Below that gives `EINVAL` | Read; the low end, seen |
+| SPI clock | 20 kHz to 50 MHz. Below that gives `EINVAL` | Read; the low end, seen with 1024 bytes |
 | SPI bits per word | 4 to 8 | Read; 9 and 16 are refused, seen |
 | SPI longest transfer | 4096 bytes, by `bufsiz` of `spidev`. The driver divides it in pieces of 256 without releasing CS | Seen; CS, read |
 | ADC | 10 bits, or 12 with the module. The reference is the 3.3 V supply of the Pico | Seen |
@@ -87,7 +87,7 @@ Without the module:
 With it:
 
 - **All the messages of an `I2C_RDWR` go together**, with a repeated start in between. They must be for one address. They can read 256 bytes in total, and what they write plus 2 bytes for each message can't be more than 263. Anything else gives `EOPNOTSUPP`.
-- **The errors are different:** `ENXIO` if nobody answers at the address, `EIO` if the device refuses a byte, `ETIMEDOUT` if something holds the bus, and `EAGAIN` if another master won it.
+- **The errors are different:** `ENXIO` if nobody answers at the address, `EIO` if the device refuses a byte, `ETIMEDOUT` if something holds the bus, and `EAGAIN` if another master won it. **Nothing is repeated**, neither by the board nor by Linux, unless a program asks for it with `I2C_RETRIES`, which changes the bus for all of them.
 - **Writes without data are refused** (`I2C_FUNC_SMBUS_QUICK` isn't announced), so look for devices with a read of one byte.
 - **The clock** is in the file `bus_frequency` of the adapter, in Hz. It can be read by anybody, and written by root. The board rounds it, and reading it gives the real one.
 
@@ -99,6 +99,9 @@ Always:
 
 ### SPI
 
+- **The clock is the nearest one that isn't faster than what was asked**: 100 MHz divided by an even number. Linux doesn't tell the program which one it is.
+- **Slower clocks than 20 kHz are refused**, because Linux only waits 200 ms for each block of 256 bytes. When that time passes the program gets `ETIMEDOUT`, but the board still sends the block, so it must be treated as an unknown result. The answer that arrives late could then be taken as the one of the next transfer.
+- CS waits half a clock before the data and after it, and at least 1 µs.
 - **Each extra CS needs an external pull-up resistor**, of about 10 kΩ. Until it is turned on, its pin has a pull-down, so without the resistor that chip is selected and answers over the others. Turn on every chip that is connected before using any.
 - Turned off, the pin becomes an input with a pull-up.
 
@@ -199,7 +202,7 @@ Bridge {
     i2c: Some(I2cLimits { clock_hz: 100_000, max_write: 256, max_read: 256, max_write_before_read: 256 }),
     spi: Some(SpiLimits {
         modes: &[0, 1, 2, 3],
-        clock_hz: Some((1_537, 50_000_000)),
+        clock_hz: Some((20_000, 50_000_000)),
         cs_high: false,
         max_transfer: 4096,
         max_segment: 4096,

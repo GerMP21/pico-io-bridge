@@ -58,6 +58,7 @@ bool usbd_edpt_xfer(uint8_t rhport, uint8_t ep, uint8_t *buf, uint16_t len)
 static uint8_t wire[512];
 static size_t wire_len;
 
+spi_hw_t spi_host;
 int spi_write_read_blocking(spi_inst_t *spi, const uint8_t *src, uint8_t *dst, size_t len)
 {
     (void)spi;
@@ -221,6 +222,25 @@ static void test_spi(void)
     spi_message(msg, 256);
     CHECK(transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x1b), msg, 4) == 12 + 256);
     CHECK(RESULT == 0 && REPLY_SIZE == 256 && REPLY_DATA[255] == 0x5a);
+
+    // Linux waits 200 ms for 256 bytes, so the slowest clock has to leave some time
+    uint32_t slowest;
+    CHECK(transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x45), (uint8_t[]){ 0 }, 1) == 14);
+    memcpy(&slowest, reply + 10, 4);
+    CHECK(slowest == 20000 && 256 * 8 * 1000 / slowest < 150);
+    transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x18), (uint8_t[]){ 0, 100, 0, 0, 0 }, 5);
+    CHECK(spi_clock_hz() == slowest);
+    // The nearest clock, but never a faster one
+    for (uint32_t hz = slowest; hz <= 50000000; hz += hz / 1000 + 1) {
+        uint8_t clock[] = { 0, hz, hz >> 8, hz >> 16, hz >> 24 };
+        transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x18), clock, 5);
+        uint32_t real = spi_clock_hz();
+        CHECK(real <= hz && (hz > 5000000 || real >= hz / 100 * 90));
+        // The Linux driver enables it after that
+        transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x12), (uint8_t[]){ 0, 1 }, 2);
+        transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x11), (uint8_t[]){ 0 }, 1);
+        CHECK(RESULT == 0 && spi_clock_hz() == real);
+    }
 }
 
 // A command is answered later, and the computer can leave before that

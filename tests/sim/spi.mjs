@@ -57,4 +57,20 @@ command(0x44, 0);
 check('all are free when a driver starts', states() === '1,free,free,free', states());
 select(0);
 check('  and it works', JSON.stringify(transfer()) === all('0,free,free,free'));
+
+// Half a clock from the chip select to the data, and from the data to the chip select, but at least 1 us
+const frequency = (hz) => command(0x18, 0, hz & 255, (hz >> 8) & 255, (hz >> 16) & 255, hz >> 24);
+check('the slowest clock', Buffer.from(command(0x45, 0).data).readUInt32LE() === 20000);
+for (const hz of [1000, 20000, 100000, 1000000, 50000000]) {
+  const real = Buffer.from(frequency(hz).data).readUInt32LE(), half = Math.max(1, 5e5 / real);
+  const times = [];
+  const now = () => pico.sim.clock.nanos / 1000;
+  let low = false;
+  pico.onCycle = () => { if ((state(17) === 0) !== low) { low = !low; times.push(now()); } };
+  spi.onTransmit = (byte) => { times.push(now()); spi.completeTransmit(~byte & 255); };
+  transfer();
+  const before = times[1] - times[0], after = times.at(-1) - times.at(-2);
+  check(`${hz} Hz isn't faster`, real <= Math.max(hz, 20000) && real > hz * 0.98, real);
+  check(`${hz} Hz waits half a clock`, times.length === 5 && [before, after].every((us) => us >= half - 0.1 && us < half + 6), [real, before, after]);
+}
 finish();

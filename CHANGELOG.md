@@ -15,6 +15,13 @@ Everything except the triggers needs the kernel module. What uses pins that were
 - **ADC:** it can record without stopping, up to 50,000 samples per second between all the channels, with exact times.
 - **Logic analyzer:** triggers, with the samples from before them, up to 20 MHz with 8 channels and 10 MHz with 16.
 
+### Fixed
+
+- **SPI:** a slow transfer timed out in Linux while the board was still making it, and the next one could receive its data without any error. The slowest clock is now 20 kHz, instead of 1537 Hz, and Linux refuses slower ones.
+- **SPI:** the clock could be almost the double of what the program asked, such as 195 kHz for 100 kHz. Now it is never faster.
+- **SPI:** the wait between the chip select and the data was longer for fast clocks and shorter for slow ones. Now it is half a clock.
+- **I2C:** Linux repeated a transfer up to three times if another master won the bus. Now the program gets `EAGAIN`.
+
 ### Changed
 
 - **Logic analyzer:** the longest capture is 221,760 samples, instead of 229,376. The ADC and the triggers use that memory.
