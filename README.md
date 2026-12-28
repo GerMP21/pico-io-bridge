@@ -36,6 +36,28 @@ It exists for three reasons:
 Most of that needs the module, and [Functions](#functions) says what works without it. The tests of the original run on a real Pico, and **this fork hasn't been tried on one yet**. The [changelog](CHANGELOG.md) has every change.
 
 
+# Why not just a Raspberry Pi?
+
+The names are similar, but they are different things. A **Raspberry Pi** (3, 4, 5 or Zero) is a computer, which runs Raspberry Pi OS, the old Raspbian. A **Raspberry Pi Pico** is a microcontroller. It can't run Raspberry Pi OS, and does nothing without a firmware.
+
+This firmware makes the Pico an accessory of the computer that is already there. The programs run in that computer, and Linux sees the pins of the Pico as its own devices.
+
+| | Raspberry Pi with its OS | Pico with this firmware |
+|---|---|---|
+| What it is | Another computer | A USB accessory |
+| Works without a computer | **Yes** | No |
+| Network, screen and camera | **Yes**, it depends on the model | No |
+| I2C, SPI, serial ports, 1-Wire and PWM | Yes. Most are off until they are configured | Yes. SPI, 1-Wire and PWM need the [kernel module](#use-from-linux) |
+| GPIO | **Faster to answer**, because the pins are of the computer itself | Each change goes through USB |
+| Analog inputs | No, it needs another chip | **3, of 12 bits** with the module |
+| Logic analyzer | Not included | **16 channels, up to 100 MHz** |
+| A wrong connection | Can break a computer | Most likely breaks a cheap board, but the computer isn't completely safe |
+| Tested | **By many people, for years** | Not yet with a real Pico |
+
+- **Use a Raspberry Pi** for something that works alone, such as a server or a weather station that is always on.
+- **Use this** to connect, measure and diagnose circuits from the computer where the work is done, without having to maintain another one.
+
+
 # What it has
 
 | Bus | Pins | Limits |
