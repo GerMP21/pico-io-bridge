@@ -28,6 +28,7 @@ static void driver_init(void)
 static void driver_reset(uint8_t rhport)
 {
     (void) rhport;
+    dln2_disconnect();
 }
 
 static void driver_disable_endpoint(uint8_t rhport, uint8_t *ep_addr)

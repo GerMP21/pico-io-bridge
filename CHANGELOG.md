@@ -23,6 +23,12 @@ Everything except the triggers needs the kernel module. What uses pins that were
 - **SPI:** the wait between the chip select and the data was longer for fast clocks and shorter for slow ones. Now it is half a clock.
 - **SPI:** the clock and the mode are changed with the peripheral off, as newer versions of the pico-sdk do.
 - **I2C:** Linux repeated a transfer up to three times if another master won the bus. Now the program gets `EAGAIN`.
+- **Kernel module:** if the computer restarted or the USB was reset while the board kept its power, and a watched GPIO line changed, Linux could crash.
+- **USB:** the board stopped, until it was unplugged, if it had something to send at the moment of a USB reset.
+- **USB:** the board forgets everything when the computer resets the USB. Before, GPIO lines and SPI stayed in use, and outputs stayed on.
+- **USB:** a message with a wrong size could write over the memory of the board, or send its memory to an I2C chip. Linux never sends those.
+- **SPI and ADC:** a transfer or a reading before turning them on stopped the board. Linux never does that.
+- **ADC:** with the driver of Linux, the events could go on after a recording ended.
 
 ### Changed
 

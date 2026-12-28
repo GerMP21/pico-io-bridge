@@ -4,7 +4,7 @@
 #define _USBIP_H_
 
 void usbip_connect(void);   // also starts TinyUSB
-void usbip_wait(void);      // until the host asks for something, or 1 ms
+void usbip_wait(void);      // until the host asks for something, or 1 ms. If it disconnects the board, connects it again
 void usbip_move(void);      // the packets that are ready
 
 #endif

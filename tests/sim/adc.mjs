@@ -43,6 +43,10 @@ function events() {
 
 check('connects', pico.run(3000, () => pico.connected));
 pico.run(5);
+// The real one never ends a reading while it is off, and the simulator does
+const ON = 1;
+check('is off when the board starts', !(adc.cs & ON));
+check('a reading turns it on', command(0x0a, 0, 0).result === 0 && !!(adc.cs & ON), adc.cs.toString(16));
 for (const [inputs, cycles, ms] of [[1, 960, 100], [0b111, 960, 60], [0b11111, 1000, 60], [0b10010, 4800, 60], [0b100, 65536, 60]]) {
   const channels = [0, 1, 2, 3, 4].filter((channel) => inputs & (1 << channel));
   converted = [];
@@ -60,6 +64,7 @@ for (const [inputs, cycles, ms] of [[1, 960, 100], [0b111, 960, 60], [0b11111, 1
   check('  the messages have all the inputs', all.every(({ values }) => values.length % channels.length === 0 && values.length <= 120));
   check('  stops', stop() === 0);
   const count = converted.length;
+  events();     // the ones from before the stop
   pico.run(5);
   check('  and there are no more conversions', converted.length === count && !events().length);
 }
@@ -93,4 +98,13 @@ stop();
 
 adc.onADCRead = (channel) => { adc.currentChannel = channel; adc.channelValues[channel] = 1234; adc.sampleAlarm.schedule(2000); };
 check('a single reading works after that', Buffer.from(command(0x40, 0, 2).data).readUInt16LE() === 1234);
+
+// The events of the driver of Linux, whose messages have 15 bytes
+const period = (type, ms) => command(0x0c, 0, 0, type, ms & 255, ms >> 8, 0, 0, 0, 0).result;
+const count = (ms) => { pico.run(5); pico.from[9].length = 0; pico.run(ms); return pico.from[9].length / 15; };
+check('an event every 10 ms', period(5, 10) === 0 && Math.abs(count(200) - 20) <= 1);
+check('  or every 20', period(5, 20) === 0 && Math.abs(count(200) - 10) <= 1);
+check('  and none after the stop', command(0x03, 0).result === 0 && count(100) === 0);
+period(5, 1);
+check('  nor when the computer connects again', pico.reconnect() && count(100) === 0);
 finish();

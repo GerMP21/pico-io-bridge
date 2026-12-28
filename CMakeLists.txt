@@ -14,6 +14,7 @@ foreach(name dln2 dln2-rs485)
         main.c
         usb_descriptors.c
         driver.c
+        usb-guard.c
         dln2.c
         dln2-pin.c
         dln2-gpio.c
@@ -54,6 +55,9 @@ foreach(name dln2 dln2-rs485)
         hardware_pwm
         hardware_spi
     )
+
+    # For usb-guard.c
+    target_link_options(${name} PRIVATE "LINKER:--wrap=dcd_edpt_xfer")
 
     pico_add_extra_outputs(${name})
 endforeach()

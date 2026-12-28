@@ -118,6 +118,19 @@ export class Pico {
     if (changed) pio.checkChangedPins();
   }
 
+  // The computer leaves and comes back, and the board keeps its power
+  reconnect() {
+    for (const each of Object.keys(this.to)) { this.to[each] = []; this.room[each] = 0; }
+    for (const each of Object.keys(this.from)) this.from[each].length = 0;
+    this.others = [];
+    this.connected = false;
+    Object.assign(this.cdc, { initialized: false, descriptorsSize: null, descriptors: [], pendingReadSize: null });
+    this.mcu.usbCtrl.resetDevice();
+    const again = this.run(3000, () => this.connected);
+    this.run(5);
+    return again;
+  }
+
   // When the firmware has room and there is something to send
   #sendTo(endpoint) {
     if (!this.room[endpoint] || !this.to[endpoint].length) return;

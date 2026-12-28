@@ -160,38 +160,6 @@ static bool dln2_gpio_response_pin_val(struct dln2_slot *slot, uint16_t pin, uin
     return dln2_response(slot, val ? 3 : 2);
 }
 
-static bool dln2_gpio_pin_enable(struct dln2_slot *slot, bool enable)
-{
-    int pin = dln2_gpio_slot_pin_val(slot, NULL);
-    if (pin < 0)
-        return dln2_response_error(slot, DLN2_RES_INVALID_PIN_NUMBER);
-
-    LOG1("%s: pin=%u enable=%u\n", __func__, pin, enable);
-    if (enable) {
-        int res = dln2_pin_request(pin, DLN2_MODULE_GPIO);
-        if (res)
-            return dln2_response_error(slot, res);
-
-        enum gpio_function fn = gpio_get_function(pin);
-        LOG1("    gpio_get_function=%u\n", fn);
-
-        debounce_us[pin] = 0;
-        if (pin != LED_PIN) {
-            gpio_init(pin);
-            gpio_pull_down(pin); // Some other function could have changed this (adc)
-        }
-    } else {
-        int res = dln2_pin_free(pin, DLN2_MODULE_GPIO);
-        if (res)
-            return dln2_response_error(slot, res);
-        if (pin != LED_PIN) {
-            gpio_deinit(pin);
-            gpio_pull_down(pin);
-        }
-    }
-    return dln2_response(slot, 0);
-}
-
 // Starts or stops the interrupts of a pin
 static void dln2_gpio_configure_events(uint pin, uint8_t type)
 {
@@ -220,6 +188,58 @@ static void dln2_gpio_configure_events(uint pin, uint8_t type)
         edges = GPIO_IRQ_EDGE_RISE | GPIO_IRQ_EDGE_FALL;
     if (edges)
         gpio_set_irq_enabled(pin, edges, true);
+}
+
+// The pin is as when the board starts
+static void dln2_gpio_reset_pin(uint pin)
+{
+    dln2_gpio_configure_events(pin, DLN2_GPIO_EVENT_NONE);
+    debounce_us[pin] = 0;
+    if (pin != LED_PIN) {
+        gpio_deinit(pin);
+        gpio_pull_down(pin);
+    }
+}
+
+void dln2_gpio_disconnect(void)
+{
+    for (uint pin = 0; pin < DLN2_GPIO_NUM_PINS; pin++) {
+        if (!dln2_pin_is_requested(pin, DLN2_MODULE_GPIO))
+            continue;
+        dln2_pin_free(pin, DLN2_MODULE_GPIO);
+        dln2_gpio_reset_pin(pin);
+        if (pin == LED_PIN)
+            gpio_put(pin, 0);
+    }
+}
+
+static bool dln2_gpio_pin_enable(struct dln2_slot *slot, bool enable)
+{
+    int pin = dln2_gpio_slot_pin_val(slot, NULL);
+    if (pin < 0)
+        return dln2_response_error(slot, DLN2_RES_INVALID_PIN_NUMBER);
+
+    LOG1("%s: pin=%u enable=%u\n", __func__, pin, enable);
+    if (enable) {
+        int res = dln2_pin_request(pin, DLN2_MODULE_GPIO);
+        if (res)
+            return dln2_response_error(slot, res);
+
+        enum gpio_function fn = gpio_get_function(pin);
+        LOG1("    gpio_get_function=%u\n", fn);
+
+        debounce_us[pin] = 0;
+        if (pin != LED_PIN) {
+            gpio_init(pin);
+            gpio_pull_down(pin); // Some other function could have changed this (adc)
+        }
+    } else {
+        int res = dln2_pin_free(pin, DLN2_MODULE_GPIO);
+        if (res)
+            return dln2_response_error(slot, res);
+        dln2_gpio_reset_pin(pin);
+    }
+    return dln2_response(slot, 0);
 }
 
 static bool dln2_gpio_pin_set_event_cfg(struct dln2_slot *slot)

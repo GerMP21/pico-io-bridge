@@ -192,9 +192,18 @@ static void spi_message(uint8_t *msg, uint16_t len)
 static void test_spi(void)
 {
     uint8_t msg[4 + 256];
+    // Before it is on, the peripheral would never end
+    spi_message(msg, 1);
+    transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x38), (uint8_t[]){ 0, 1 }, 2);
+    for (uint id = 0x1a; id <= 0x1c; id++) {
+        transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, id), msg, id == 0x1b ? 4 : 5);
+        CHECK(RESULT == DLN2_RES_PIN_NOT_CONNECTED_TO_MODULE);
+    }
     // As the driver does when it starts
     CHECK(transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x44), (uint8_t[]){ 0 }, 1) == 12 && REPLY_SIZE == 4);
     transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x38), (uint8_t[]){ 0, 0x0f }, 2);
+    CHECK(RESULT == 0);
+    transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x11), (uint8_t[]){ 0 }, 1);
     CHECK(RESULT == 0);
     for (uint len = 1; len <= 256; len++) {
         spi_message(msg, len);
@@ -241,6 +250,40 @@ static void test_spi(void)
         transfer(DLN2_HANDLE_SPI, CMD(DLN2_MODULE_SPI, 0x11), (uint8_t[]){ 0 }, 1);
         CHECK(RESULT == 0 && spi_clock_hz() == real);
     }
+}
+
+// A message that says another size than the one that it has
+static void test_sizes(void)
+{
+    for (uint size = 0; size <= 0xffff; size += size < 300 ? 1 : 999) {
+        for (uint len = 0; len <= 64; len++) {
+            struct dln2_header hdr = { .size = size, .id = CMD(0, 0x30), .handle = DLN2_HANDLE_CTRL };
+            // It is right, or its rest comes later
+            if (size == len || (len == 64 && size > 64 && size <= DLN2_BUF_SIZE))
+                continue;
+            memset(out_buf, 0, 64);
+            memcpy(out_buf, &hdr, sizeof(hdr));
+            in_len = 0;
+            dln2_xfer_out(len);
+            CHECK(in_len == 10 && in_buf[8] == DLN2_RES_INVALID_MESSAGE_SIZE && out_len == 64);
+            if (!in_len)
+                return;
+            dln2_xfer_in(in_len);
+        }
+    }
+
+    // The last packet is longer than the rest of the message
+    struct dln2_header hdr = { .size = DLN2_BUF_SIZE, .id = CMD(0, 0x30), .handle = DLN2_HANDLE_CTRL };
+    struct dln2_slot *slot = (struct dln2_slot *)out_buf;
+    uint index = slot->index;
+    memcpy(out_buf, &hdr, sizeof(hdr));
+    dln2_xfer_out(64);
+    CHECK(out_len == DLN2_BUF_SIZE - 64);
+    memset(out_buf, 0xff, 256);
+    in_len = 0;
+    dln2_xfer_out(256);
+    CHECK(slot->index == index && in_len == 10 && in_buf[8] == DLN2_RES_INVALID_MESSAGE_SIZE);
+    dln2_xfer_in(in_len);
 }
 
 // A command is answered later, and the computer can leave before that
@@ -337,6 +380,22 @@ static void test_i2c(void)
     i2c_message(msg, 0x50, 256);
     CHECK(transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x07), msg, 9) == 12 + 256);
     CHECK(RESULT == 0 && REPLY_SIZE == 256 && REPLY_DATA[255] == 255);
+
+    // More than what fits in a message, and more or less than what the message has
+    i2c_message(msg, 0x50, 10);
+    for (uint len = 257; len <= 0xffff; len += len < 300 ? 1 : 9999) {
+        msg[7] = len;
+        msg[8] = len >> 8;
+        transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x07), msg, 9);
+        CHECK(RESULT == DLN2_RES_INVALID_BUFFER_SIZE);
+    }
+    for (uint len = 0; len <= 0xffff; len += len < 20 ? 1 : 9999) {
+        msg[7] = len;
+        msg[8] = len >> 8;
+        wire_len = 0;
+        transfer(DLN2_HANDLE_I2C, CMD(DLN2_MODULE_I2C, 0x06), msg, 9 + 10);
+        CHECK(len == 10 ? RESULT == 0 && wire_len == 10 : RESULT == DLN2_RES_INVALID_BUFFER_SIZE && !wire_len);
+    }
 
     // Nobody answers
     i2c_message(msg, 0x51, 1);
@@ -465,6 +524,7 @@ void pio_uart_task(uint8_t p) { (void)p; CHECK(false); }
 void sump_open(void) { CHECK(false); }
 void sump_close(void) {}
 void dln2_adc_disconnect(void) {}
+void dln2_gpio_disconnect(void) {}
 void tud_cdc_line_state_cb(uint8_t itf, bool dtr, bool rts);
 void tud_cdc_send_break_cb(uint8_t itf, uint16_t duration_ms);
 
@@ -627,7 +687,7 @@ static void test_rs485(void)
 int main(void)
 {
     struct { const char *name; void (*run)(void); } tests[] = {
-        { "spi", test_spi }, { "onewire", test_onewire }, { "trigger", test_trigger }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
+        { "sizes", test_sizes }, { "spi", test_spi }, { "onewire", test_onewire }, { "trigger", test_trigger }, { "i2c", test_i2c }, { "pico-i2c", test_pico_i2c }, { "uart", test_uart },
         { "uart errors", test_uart_errors }, { "rs485", test_rs485 },
     };
     cdc_uart_init();

@@ -55,8 +55,11 @@ struct dln2_response {
 // before its data: port, address, memory address and its length, and buffer length.
 #define DLN2_BUF_SIZE    (sizeof(struct dln2_header) + 9 + 256)
 
+// TinyUSB copies the whole last packet, even when it is longer than what was asked for
+#define DLN2_SLOT_SIZE   ((DLN2_BUF_SIZE + CFG_DLN2_BULK_ENPOINT_SIZE - 1) / CFG_DLN2_BULK_ENPOINT_SIZE * CFG_DLN2_BULK_ENPOINT_SIZE)
+
 struct dln2_slot {
-    uint8_t data[DLN2_BUF_SIZE];
+    uint8_t data[DLN2_SLOT_SIZE];
     uint index;
     size_t len;
     struct dln2_slot *next;
@@ -154,6 +157,7 @@ void _dln2_print_slot(struct dln2_slot *slot, uint indent, const char *caller);
 struct dln2_slot *dln2_get_slot(void);
 void dln2_queue_slot_in(struct dln2_slot *slot);
 
+void dln2_disconnect(void);
 bool dln2_init(uint8_t rhport, uint8_t ep_out, uint8_t ep_in);
 bool dln2_xfer_out(size_t len);
 bool dln2_xfer_in(size_t len);
@@ -172,9 +176,11 @@ uint16_t dln2_pin_free(uint16_t pin, uint8_t module);
 void dln2_gpio_init(void);
 void dln2_gpio_task(void);
 void dln2_onewire_task(void);
-// The computer connects again, and nothing of before is valid
+// The computer disconnects, and nothing of before is valid. dln2_disconnect() calls all of them.
+void dln2_gpio_disconnect(void);
 void dln2_onewire_disconnect(void);
 void dln2_i2c_disconnect(void);
+void dln2_spi_disconnect(void);
 void dln2_pwm_disconnect(void);
 void dln2_adc_disconnect(void);
 void dln2_adc_task(void);

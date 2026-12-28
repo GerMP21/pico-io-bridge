@@ -127,6 +127,8 @@ static bool dln2_i2c_read(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_COMMAND_SIZE);
     if (msg->port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
+    if (len > DLN2_I2C_MAX_READ)
+        return dln2_response_error(slot, DLN2_RES_INVALID_BUFFER_SIZE);
 
     if (dln2_i2c_devices) {
         for (struct dln2_i2c_device **ptr = dln2_i2c_devices; *ptr; ptr++) {
@@ -171,6 +173,8 @@ static bool dln2_i2c_write(struct dln2_slot *slot)
         return dln2_response_error(slot, DLN2_RES_INVALID_COMMAND_SIZE);
     if (msg->port)
         return dln2_response_error(slot, DLN2_RES_INVALID_PORT_NUMBER);
+    if (msg->buf_len != dln2_slot_header_data_size(slot) - sizeof(*msg))
+        return dln2_response_error(slot, DLN2_RES_INVALID_BUFFER_SIZE);
 
     if (dln2_i2c_devices) {
         for (struct dln2_i2c_device **ptr = dln2_i2c_devices; *ptr; ptr++) {
